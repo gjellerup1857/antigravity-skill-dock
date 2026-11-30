@@ -9,6 +9,7 @@
       var savedScheme = localStorage.getItem("color-scheme");
       if (savedScheme === "light" || savedScheme === "dark") {
         document.querySelector('meta[name="color-scheme"]').content = savedScheme;
+        document.documentElement.dataset.theme = savedScheme;
       }
       var savedLocale = localStorage.getItem("sd-locale");
       var langMap = { "en": "en", "zh-TW": "zh-Hant", "zh-CN": "zh-Hans", "ja": "ja", "ko": "ko" };
@@ -85,107 +86,109 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --sd-bg: #11161f;
-    --sd-surface: #1b2332;
+    --sd-bg: #10151e;
+    --sd-surface: #1a2230;
     --sd-surface-alt: #242f42;
-    --sd-surface-readonly: #1f2839;
-    --sd-surface-disabled: #161d2a;
-    --sd-tab-active-bg: #2c3a52;
-    --sd-panel-shadow: 0 6px 20px rgba(0, 0, 0, 0.34);
-    --sd-text: #f3f6fb;
-    --sd-text-muted: #c2cedf;
-    --sd-text-subtle: #98a9bf;
-    --sd-text-disabled-title: #c3cfdf;
-    --sd-text-disabled-desc: #96a7bd;
-    --sd-border: #2f3c52;
-    --sd-border-strong: #445571;
+    --sd-surface-readonly: #1e2738;
+    --sd-surface-disabled: #151c28;
+    --sd-tab-active-bg: #2f3e57;
+    --sd-panel-shadow: 0 6px 20px rgba(0, 0, 0, 0.36);
+    --sd-text: #ffffff;
+    --sd-text-muted: #e6edf6;
+    --sd-text-subtle: #c4d1e3;
+    --sd-text-disabled-title: #e2eaf4;
+    --sd-text-disabled-desc: #c2d0e2;
+    --sd-border: #334158;
+    --sd-border-strong: #4b5e7c;
 
-    --sd-accent: #8b95ff;
+    --sd-accent: #a5b4fc;
     --sd-btn-primary-bg: #5558ee;
     --sd-btn-primary-hover: #6568f6;
     --sd-btn-primary-fg: #ffffff;
-    --sd-accent-soft: rgba(139, 149, 255, 0.20);
-    --sd-success: #4ade80;
-    --sd-success-bg: rgba(34, 197, 94, 0.20);
-    --sd-warning: #fbbf24;
-    --sd-warning-bg: rgba(245, 158, 11, 0.20);
-    --sd-danger: #fca5a5;
-    --sd-danger-bg: rgba(239, 68, 68, 0.22);
-    --sd-info: #7dd3fc;
-    --sd-info-bg: rgba(56, 189, 248, 0.20);
+    --sd-accent-soft: rgba(165, 180, 252, 0.22);
+    --sd-success: #86efac;
+    --sd-success-bg: rgba(34, 197, 94, 0.22);
+    --sd-warning: #fde047;
+    --sd-warning-bg: rgba(245, 158, 11, 0.22);
+    --sd-danger: #fecaca;
+    --sd-danger-bg: rgba(239, 68, 68, 0.24);
+    --sd-info: #bae6fd;
+    --sd-info-bg: rgba(56, 189, 248, 0.22);
 
-    /* Domain Tag Palette — High-Contrast Accessible Dark */
-    --tag-frontend-bg: rgba(96, 165, 250, 0.18);   --tag-frontend-fg: #93c5fd;   --tag-frontend-bd: rgba(147, 197, 253, 0.34);
-    --tag-backend-bg: rgba(52, 211, 153, 0.18);    --tag-backend-fg: #6ee7b7;    --tag-backend-bd: rgba(110, 231, 183, 0.34);
-    --tag-wordpress-bg: rgba(56, 189, 248, 0.18);  --tag-wordpress-fg: #7dd3fc;  --tag-wordpress-bd: rgba(125, 211, 252, 0.34);
-    --tag-seo-bg: rgba(251, 191, 36, 0.18);        --tag-seo-fg: #fcd34d;        --tag-seo-bd: rgba(252, 211, 77, 0.34);
-    --tag-blockchain-bg: rgba(192, 132, 252, 0.19);--tag-blockchain-fg: #d8b4fe; --tag-blockchain-bd: rgba(216, 180, 254, 0.34);
-    --tag-reverse-bg: rgba(248, 113, 113, 0.19);   --tag-reverse-fg: #fca5a5;    --tag-reverse-bd: rgba(252, 165, 165, 0.34);
-    --tag-security-bg: rgba(251, 113, 133, 0.19);  --tag-security-fg: #fda4af;   --tag-security-bd: rgba(253, 164, 175, 0.34);
-    --tag-database-bg: rgba(45, 212, 191, 0.18);   --tag-database-fg: #5eead4;   --tag-database-bd: rgba(94, 234, 212, 0.34);
-    --tag-mobile-bg: rgba(129, 140, 248, 0.20);    --tag-mobile-fg: #a5b4fc;     --tag-mobile-bd: rgba(165, 180, 252, 0.36);
-    --tag-devops-bg: rgba(251, 146, 60, 0.20);     --tag-devops-fg: #fdba74;     --tag-devops-bd: rgba(253, 186, 116, 0.36);
-    --tag-ai-bg: rgba(192, 132, 252, 0.20);        --tag-ai-fg: #e9d5ff;         --tag-ai-bd: rgba(216, 180, 254, 0.36);
-    --tag-qa-bg: rgba(74, 222, 128, 0.18);         --tag-qa-fg: #86efac;         --tag-qa-bd: rgba(134, 239, 172, 0.34);
-    --tag-creative-bg: rgba(244, 114, 182, 0.19);  --tag-creative-fg: #f9a8d4;   --tag-creative-bd: rgba(249, 168, 212, 0.34);
-    --tag-docs-bg: rgba(148, 163, 184, 0.20);      --tag-docs-fg: #e2e8f0;       --tag-docs-bd: rgba(203, 213, 225, 0.34);
-    --tag-workflow-bg: rgba(148, 163, 184, 0.18);  --tag-workflow-fg: #cbd5e1;   --tag-workflow-bd: rgba(203, 213, 225, 0.32);
+    /* Domain Tag Palette — Bright High-Contrast Dark (WCAG AAA) */
+    --tag-frontend-bg: rgba(96, 165, 250, 0.22);   --tag-frontend-fg: #bfdbfe;   --tag-frontend-bd: rgba(191, 219, 254, 0.42);
+    --tag-backend-bg: rgba(52, 211, 153, 0.22);    --tag-backend-fg: #a7f3d0;    --tag-backend-bd: rgba(167, 243, 208, 0.42);
+    --tag-wordpress-bg: rgba(56, 189, 248, 0.22);  --tag-wordpress-fg: #bae6fd;  --tag-wordpress-bd: rgba(186, 230, 253, 0.42);
+    --tag-seo-bg: rgba(251, 191, 36, 0.22);        --tag-seo-fg: #fde68a;        --tag-seo-bd: rgba(253, 230, 138, 0.42);
+    --tag-blockchain-bg: rgba(192, 132, 252, 0.22);--tag-blockchain-fg: #e9d5ff; --tag-blockchain-bd: rgba(233, 213, 255, 0.42);
+    --tag-reverse-bg: rgba(248, 113, 113, 0.22);   --tag-reverse-fg: #fecaca;    --tag-reverse-bd: rgba(254, 202, 202, 0.42);
+    --tag-security-bg: rgba(251, 113, 133, 0.22);  --tag-security-fg: #fecdd3;   --tag-security-bd: rgba(254, 205, 211, 0.42);
+    --tag-database-bg: rgba(45, 212, 191, 0.22);   --tag-database-fg: #99f6e4;   --tag-database-bd: rgba(153, 246, 228, 0.42);
+    --tag-mobile-bg: rgba(129, 140, 248, 0.24);    --tag-mobile-fg: #c7d2fe;     --tag-mobile-bd: rgba(199, 210, 254, 0.44);
+    --tag-devops-bg: rgba(251, 146, 60, 0.24);     --tag-devops-fg: #fed7aa;     --tag-devops-bd: rgba(254, 215, 170, 0.44);
+    --tag-ai-bg: rgba(192, 132, 252, 0.24);        --tag-ai-fg: #f3e8ff;         --tag-ai-bd: rgba(243, 232, 255, 0.44);
+    --tag-qa-bg: rgba(74, 222, 128, 0.22);         --tag-qa-fg: #bbf7d0;         --tag-qa-bd: rgba(187, 247, 208, 0.42);
+    --tag-creative-bg: rgba(244, 114, 182, 0.22);  --tag-creative-fg: #fbcfe8;   --tag-creative-bd: rgba(251, 207, 232, 0.42);
+    --tag-docs-bg: rgba(148, 163, 184, 0.24);      --tag-docs-fg: #f1f5f9;       --tag-docs-bd: rgba(226, 232, 240, 0.42);
+    --tag-workflow-bg: rgba(148, 163, 184, 0.22);  --tag-workflow-fg: #e2e8f0;   --tag-workflow-bd: rgba(226, 232, 240, 0.40);
 
-    --sd-scroll-thumb: rgba(148, 163, 184, 0.42);
+    --sd-scroll-thumb: rgba(148, 163, 184, 0.48);
   }
 }
 
-/* Reflect <meta name="color-scheme"> override back into CSS per modern-web-guidance/dark-mode-toggle */
+/* Reflect <meta name="color-scheme"> and [data-theme] override back into CSS */
+:root[data-theme="dark"],
 :root:has(> head > meta[name="color-scheme"][content="dark"]) {
   color-scheme: dark;
-  --sd-bg: #11161f;
-  --sd-surface: #1b2332;
+  --sd-bg: #10151e;
+  --sd-surface: #1a2230;
   --sd-surface-alt: #242f42;
-  --sd-surface-readonly: #1f2839;
-  --sd-surface-disabled: #161d2a;
-  --sd-tab-active-bg: #2c3a52;
-  --sd-panel-shadow: 0 6px 20px rgba(0, 0, 0, 0.34);
-  --sd-text: #f3f6fb;
-  --sd-text-muted: #c2cedf;
-  --sd-text-subtle: #98a9bf;
-  --sd-text-disabled-title: #c3cfdf;
-  --sd-text-disabled-desc: #96a7bd;
-  --sd-border: #2f3c52;
-  --sd-border-strong: #445571;
+  --sd-surface-readonly: #1e2738;
+  --sd-surface-disabled: #151c28;
+  --sd-tab-active-bg: #2f3e57;
+  --sd-panel-shadow: 0 6px 20px rgba(0, 0, 0, 0.36);
+  --sd-text: #ffffff;
+  --sd-text-muted: #e6edf6;
+  --sd-text-subtle: #c4d1e3;
+  --sd-text-disabled-title: #e2eaf4;
+  --sd-text-disabled-desc: #c2d0e2;
+  --sd-border: #334158;
+  --sd-border-strong: #4b5e7c;
 
-  --sd-accent: #8b95ff;
+  --sd-accent: #a5b4fc;
   --sd-btn-primary-bg: #5558ee;
   --sd-btn-primary-hover: #6568f6;
   --sd-btn-primary-fg: #ffffff;
-  --sd-accent-soft: rgba(139, 149, 255, 0.20);
-  --sd-success: #4ade80;
-  --sd-success-bg: rgba(34, 197, 94, 0.20);
-  --sd-warning: #fbbf24;
-  --sd-warning-bg: rgba(245, 158, 11, 0.20);
-  --sd-danger: #fca5a5;
-  --sd-danger-bg: rgba(239, 68, 68, 0.22);
-  --sd-info: #7dd3fc;
-  --sd-info-bg: rgba(56, 189, 248, 0.20);
+  --sd-accent-soft: rgba(165, 180, 252, 0.22);
+  --sd-success: #86efac;
+  --sd-success-bg: rgba(34, 197, 94, 0.22);
+  --sd-warning: #fde047;
+  --sd-warning-bg: rgba(245, 158, 11, 0.22);
+  --sd-danger: #fecaca;
+  --sd-danger-bg: rgba(239, 68, 68, 0.24);
+  --sd-info: #bae6fd;
+  --sd-info-bg: rgba(56, 189, 248, 0.22);
 
-  --tag-frontend-bg: rgba(96, 165, 250, 0.18);   --tag-frontend-fg: #93c5fd;   --tag-frontend-bd: rgba(147, 197, 253, 0.34);
-  --tag-backend-bg: rgba(52, 211, 153, 0.18);    --tag-backend-fg: #6ee7b7;    --tag-backend-bd: rgba(110, 231, 183, 0.34);
-  --tag-wordpress-bg: rgba(56, 189, 248, 0.18);  --tag-wordpress-fg: #7dd3fc;  --tag-wordpress-bd: rgba(125, 211, 252, 0.34);
-  --tag-seo-bg: rgba(251, 191, 36, 0.18);        --tag-seo-fg: #fcd34d;        --tag-seo-bd: rgba(252, 211, 77, 0.34);
-  --tag-blockchain-bg: rgba(192, 132, 252, 0.19);--tag-blockchain-fg: #d8b4fe; --tag-blockchain-bd: rgba(216, 180, 254, 0.34);
-  --tag-reverse-bg: rgba(248, 113, 113, 0.19);   --tag-reverse-fg: #fca5a5;    --tag-reverse-bd: rgba(252, 165, 165, 0.34);
-  --tag-security-bg: rgba(251, 113, 133, 0.19);  --tag-security-fg: #fda4af;   --tag-security-bd: rgba(253, 164, 175, 0.34);
-  --tag-database-bg: rgba(45, 212, 191, 0.18);   --tag-database-fg: #5eead4;   --tag-database-bd: rgba(94, 234, 212, 0.34);
-  --tag-mobile-bg: rgba(129, 140, 248, 0.20);    --tag-mobile-fg: #a5b4fc;     --tag-mobile-bd: rgba(165, 180, 252, 0.36);
-  --tag-devops-bg: rgba(251, 146, 60, 0.20);     --tag-devops-fg: #fdba74;     --tag-devops-bd: rgba(253, 186, 116, 0.36);
-  --tag-ai-bg: rgba(192, 132, 252, 0.20);        --tag-ai-fg: #e9d5ff;         --tag-ai-bd: rgba(216, 180, 254, 0.36);
-  --tag-qa-bg: rgba(74, 222, 128, 0.18);         --tag-qa-fg: #86efac;         --tag-qa-bd: rgba(134, 239, 172, 0.34);
-  --tag-creative-bg: rgba(244, 114, 182, 0.19);  --tag-creative-fg: #f9a8d4;   --tag-creative-bd: rgba(249, 168, 212, 0.34);
-  --tag-docs-bg: rgba(148, 163, 184, 0.20);      --tag-docs-fg: #e2e8f0;       --tag-docs-bd: rgba(203, 213, 225, 0.34);
-  --tag-workflow-bg: rgba(148, 163, 184, 0.18);  --tag-workflow-fg: #cbd5e1;   --tag-workflow-bd: rgba(203, 213, 225, 0.32);
+  --tag-frontend-bg: rgba(96, 165, 250, 0.22);   --tag-frontend-fg: #bfdbfe;   --tag-frontend-bd: rgba(191, 219, 254, 0.42);
+  --tag-backend-bg: rgba(52, 211, 153, 0.22);    --tag-backend-fg: #a7f3d0;    --tag-backend-bd: rgba(167, 243, 208, 0.42);
+  --tag-wordpress-bg: rgba(56, 189, 248, 0.22);  --tag-wordpress-fg: #bae6fd;  --tag-wordpress-bd: rgba(186, 230, 253, 0.42);
+  --tag-seo-bg: rgba(251, 191, 36, 0.22);        --tag-seo-fg: #fde68a;        --tag-seo-bd: rgba(253, 230, 138, 0.42);
+  --tag-blockchain-bg: rgba(192, 132, 252, 0.22);--tag-blockchain-fg: #e9d5ff; --tag-blockchain-bd: rgba(233, 213, 255, 0.42);
+  --tag-reverse-bg: rgba(248, 113, 113, 0.22);   --tag-reverse-fg: #fecaca;    --tag-reverse-bd: rgba(254, 202, 202, 0.42);
+  --tag-security-bg: rgba(251, 113, 133, 0.22);  --tag-security-fg: #fecdd3;   --tag-security-bd: rgba(254, 205, 211, 0.42);
+  --tag-database-bg: rgba(45, 212, 191, 0.22);   --tag-database-fg: #99f6e4;   --tag-database-bd: rgba(153, 246, 228, 0.42);
+  --tag-mobile-bg: rgba(129, 140, 248, 0.24);    --tag-mobile-fg: #c7d2fe;     --tag-mobile-bd: rgba(199, 210, 254, 0.44);
+  --tag-devops-bg: rgba(251, 146, 60, 0.24);     --tag-devops-fg: #fed7aa;     --tag-devops-bd: rgba(254, 215, 170, 0.44);
+  --tag-ai-bg: rgba(192, 132, 252, 0.24);        --tag-ai-fg: #f3e8ff;         --tag-ai-bd: rgba(243, 232, 255, 0.44);
+  --tag-qa-bg: rgba(74, 222, 128, 0.22);         --tag-qa-fg: #bbf7d0;         --tag-qa-bd: rgba(187, 247, 208, 0.42);
+  --tag-creative-bg: rgba(244, 114, 182, 0.22);  --tag-creative-fg: #fbcfe8;   --tag-creative-bd: rgba(251, 207, 232, 0.42);
+  --tag-docs-bg: rgba(148, 163, 184, 0.24);      --tag-docs-fg: #f1f5f9;       --tag-docs-bd: rgba(226, 232, 240, 0.42);
+  --tag-workflow-bg: rgba(148, 163, 184, 0.22);  --tag-workflow-fg: #e2e8f0;   --tag-workflow-bd: rgba(226, 232, 240, 0.40);
 
-  --sd-scroll-thumb: rgba(148, 163, 184, 0.42);
+  --sd-scroll-thumb: rgba(148, 163, 184, 0.48);
 }
 
+:root[data-theme="light"],
 :root:has(> head > meta[name="color-scheme"][content="light"]) {
   color-scheme: light;
   --sd-bg: #edf1f6;
@@ -676,7 +679,7 @@ html, body {
 
 .text-input::placeholder {
   color: var(--sd-text-subtle);
-  opacity: 0.9;
+  opacity: 1;
 }
 
 .ws-select {
@@ -1112,7 +1115,7 @@ html, body {
 
 .item-card-disabled .tag-pill,
 .item-card-disabled .badge {
-  opacity: 0.88;
+  opacity: 1;
 }
 
 .badge-readonly {
@@ -2635,7 +2638,7 @@ container holding the app. Specify either width or maxWidth, and either height o
         ${v("pluginConfirmBody",{name:$(n),verb:$(r),count:i.pluginItemCount})}
       </div>
       <div style="font-size:11.5px;color:var(--sd-text-muted);">${a}</div>
-    `,h.pluginConfirmOk.textContent=v("pluginConfirmOkVerb",{verb:r}),h.pluginConfirmDialog.returnValue="",h.pluginConfirmDialog.showModal();return}await sy(t,i)});h.pluginConfirmOk.addEventListener("click",async()=>{let e=m.pendingPluginToggle;m.pendingPluginToggle=null,h.pluginConfirmDialog.close("confirmed"),e&&await sy(e.checkboxEl,e.payload)});h.pluginConfirmDialog.addEventListener("close",()=>{if(h.pluginConfirmDialog.returnValue!=="confirmed"&&m.pendingPluginToggle){let{checkboxEl:e,payload:t}=m.pendingPluginToggle;e.checked=!t.enable,m.pendingPluginToggle=null}h.pluginConfirmDialog.returnValue=""});h.changesBody.addEventListener("change",e=>{let t=e.target.closest("[data-change-select]");if(!t)return;let i=t.dataset.changeSelect,o=m.changeDecisions.get(i);o&&(o.action=t.value)});h.changesFooter.addEventListener("click",async e=>{let t=e.target.closest("[data-changes-action]");if(!t||!m.currentPendingChanges)return;let i=t.dataset.changesAction,o=m.pendingWorkspaceSwitch;try{if(i==="dismiss"){let n=await de("dock_apply_change_decisions",{workspace:m.state.workspace,decisions:[],dismissFingerprint:m.currentPendingChanges.fingerprint||""});m.state=n.state,m.pendingWorkspaceSwitch=null,h.changesDialog.close("dismissed"),Ue(),o?await Ks(o):J(v("toastChangesSkipped"))}else if(i==="apply"){t.disabled=!0;let n=Array.from(m.changeDecisions.values()),r=await de("dock_apply_change_decisions",{workspace:m.state.workspace,decisions:n,dismissFingerprint:m.currentPendingChanges.fingerprint||""});m.state=r.state,m.pendingWorkspaceSwitch=null,h.changesDialog.close("applied"),await we({resetPage:!1,scrollTop:!1}),Ue(),J(v("toastChangesApplied",{count:n.length})),o&&await Ks(o)}}catch(n){t.disabled=!1,J(n.message,!0)}});h.changesDialog.addEventListener("close",()=>{h.changesDialog.returnValue!=="applied"&&h.changesDialog.returnValue!=="dismissed"&&m.pendingWorkspaceSwitch&&(m.pendingWorkspaceSwitch=null,m.state?.workspace&&(h.wsSelect.value=m.state.workspace)),h.changesDialog.returnValue=""});h.auditBtn.addEventListener("click",async()=>{if(m.state?.workspace)try{h.auditBtn.disabled=!0;let e=await de("dock_audit_workspace",{workspace:m.state.workspace});sz(e.audit)}catch(e){J(e.message,!0)}finally{h.auditBtn.disabled=!1}});h.auditFooter.addEventListener("click",async e=>{let t=e.target.closest("[data-audit-action]");if(!t||!m.currentAudit)return;let i=t.dataset.auditAction,o=m.currentAudit.prompt;try{if(i==="send"){if(t.disabled=!0,(await Re.sendMessage({role:"user",content:[{type:"text",text:o}]}))?.isError)throw new Error(v("toastAuditSendRejected"));h.auditDialog.close("sent"),J(v("toastAuditSent"))}else i==="attach"?(await Re.updateModelContext({content:[{type:"text",text:o}]}),h.auditDialog.close("attached"),J(v("toastAuditAttached"))):i==="copy"&&(await hf(o),J(v("toastAuditCopied")))}catch(n){t.disabled=!1,J(n.message,!0)}});h.auditDialog.addEventListener("close",()=>{h.auditDialog.returnValue=""});var ny=null;h.searchInput.addEventListener("input",()=>{m.query=h.searchInput.value,clearTimeout(ny),ny=setTimeout(()=>we({resetPage:!0,scrollTop:!0}),140)});h.searchClearBtn.addEventListener("click",()=>{h.searchInput.value="",m.query="",m.selectedTag="",we({resetPage:!0,scrollTop:!0})});h.libraryChips.addEventListener("click",e=>{let t=e.target.closest("[data-lib-filter]");t&&(m.libraryId=t.dataset.libFilter||"",we({resetPage:!0,scrollTop:!0}))});h.tagChips.addEventListener("click",e=>{let t=e.target.closest("[data-tag-filter]");t&&(m.selectedTag=t.dataset.tagFilter||"",we({resetPage:!0,scrollTop:!0}))});function Qs(){let e=Array.from(new Set([...m.catalog?.defaultTags||["\u524D\u7AEF","\u5F8C\u7AEF","WordPress","SEO","\u5340\u584A\u93C8","\u9006\u5411","\u8CC7\u5B89","\u8CC7\u6599\u5EAB","\u884C\u52D5\u7AEF","\u96F2\u7AEF/DevOps","AI/Agent","\u6E2C\u8A66/QA","3D/\u8A2D\u8A08/\u5F71\u97F3","\u6587\u4EF6/\u8FA6\u516C","\u958B\u767C\u6D41\u7A0B"],...Array.from(m.editingTagSet)])).filter(t=>t!=="\u5176\u4ED6");h.tagPresetGrid.innerHTML=e.map(t=>`<button type="button" class="tag-toggle ${m.editingTagSet.has(t)?"selected":""}" data-tag-toggle="${$(t)}">#${$(Mi(t))}</button>`).join("")}function cz(e,t,i){m.editingTagSkill=e,m.editingTagSet=new Set((t||[]).filter(o=>o&&o!=="\u5176\u4ED6")),h.tagDialogTitle.textContent=v("tagDialogTitleWithSkill",{name:e}),h.tagDialogSubtitle.textContent=v("tagDialogAutoSubtitle",{tags:(i||[]).map(o=>`#${Mi(o)}`).join(" ")}),h.tagCustomInput.value="",Qs(),h.tagDialog.returnValue="",h.tagDialog.showModal()}h.tagPresetGrid.addEventListener("click",e=>{let t=e.target.closest("[data-tag-toggle]");if(!t)return;let i=t.dataset.tagToggle;m.editingTagSet.has(i)?m.editingTagSet.delete(i):m.editingTagSet.add(i),Qs()});var ly=()=>{let e=h.tagCustomInput.value.trim().replace(/^#/,"");e&&(m.editingTagSet.add(e),h.tagCustomInput.value="",Qs())};h.tagCustomAddBtn.addEventListener("click",ly);h.tagCustomInput.addEventListener("keydown",e=>{e.key==="Enter"&&(e.preventDefault(),ly())});h.tagSaveBtn.addEventListener("click",async()=>{if(m.editingTagSkill)try{let e=await de("dock_set_skill_tags",{skillName:m.editingTagSkill,tags:Array.from(m.editingTagSet),resetToAuto:!1});m.state=e.state,h.tagDialog.close("saved"),await we({resetPage:!1,scrollTop:!1}),Ue(),J(v("toastTagsSaved",{name:m.editingTagSkill}))}catch(e){J(e.message,!0)}});h.tagResetBtn.addEventListener("click",async()=>{if(m.editingTagSkill)try{let e=await de("dock_set_skill_tags",{skillName:m.editingTagSkill,resetToAuto:!0});m.state=e.state,h.tagDialog.close("reset"),await we({resetPage:!1,scrollTop:!1}),Ue(),J(v("toastTagsReset",{name:m.editingTagSkill}))}catch(e){J(e.message,!0)}});h.tagDialog.addEventListener("close",()=>{h.tagDialog.returnValue=""});document.addEventListener("click",e=>{let t=e.target.closest("[data-tag-click]");if(!t)return;let i=t.dataset.tagClick||"";m.selectedTag=m.selectedTag===i?"":i,m.libraryTab="skills",Ws("library"),we({resetPage:!0,scrollTop:!0})});document.addEventListener("click",async e=>{let t=e.target.closest("[data-action]");if(!t)return;let i=t.dataset.action;try{if(i==="open-file")await ez(t.dataset.path);else if(i==="edit-tags"){let o=[],n=[];try{o=JSON.parse(t.dataset.tags||"[]"),n=JSON.parse(t.dataset.autotags||"[]")}catch{}cz(t.dataset.skill,o,n)}else if(i==="enable-skill"){t.disabled=!0;let o=await de("dock_enable_skill",{workspace:m.state.workspace,skillName:t.dataset.skill,libraryId:t.dataset.lib});m.state=o.state,await we({resetPage:!1,scrollTop:!1}),Ue(),J(v("toastSkillEnabled",{name:t.dataset.skill}))}else if(i==="mount-plugin"){t.disabled=!0;let o=await de("dock_mount_workspace_plugin",{workspace:m.state.workspace,pluginDir:t.dataset.plugin});m.state=o.state,Ue(),J(v("toastPluginMounted",{name:t.dataset.plugin}))}else if(i==="unmount-plugin"){t.disabled=!0;let o=await de("dock_unmount_workspace_plugin",{workspace:m.state.workspace,pluginDir:t.dataset.plugin});m.state=o.state,Ue(),J(v("toastPluginUnmounted",{name:t.dataset.plugin}))}else if(i==="diff-skill"){let o=await de("dock_diff_skill",{workspace:m.state.workspace,skillName:t.dataset.skill});az(o.diff)}}catch(o){t.disabled=!1,J(o.message,!0)}});h.diffFooter.addEventListener("click",async e=>{let t=e.target.closest("[data-diff-action]");if(!t||!m.currentDiff)return;let i=t.dataset.diffAction,o=m.currentDiff.skillName;if(i==="cancel"){h.diffDialog.close("cancel");return}try{if(i==="sync_only"||i==="sync_and_remove"){let n=await de("dock_sync_to_library",{workspace:m.state.workspace,skillName:o,removeFromWorkspace:i==="sync_and_remove"});m.state=n.state,h.diffDialog.close(i),await we({resetPage:!1,scrollTop:!1}),Ue(),J(i==="sync_and_remove"?v("toastSkillSyncedRemoved",{name:o}):v("toastSkillSynced",{name:o}))}else if(i==="delete_only"){let n=await de("dock_disable_skill",{workspace:m.state.workspace,skillName:o,force:!0});m.state=n.state,h.diffDialog.close(i),await we({resetPage:!1,scrollTop:!1}),Ue(),J(v("toastSkillDeleted",{name:o}))}}catch(n){J(n.message,!0)}});h.diffDialog.addEventListener("close",()=>{h.diffDialog.returnValue=""});function uy(){return m.hostTheme==="dark"||m.hostTheme==="light"?m.hostTheme:typeof window<"u"&&window.matchMedia?.("(prefers-color-scheme: dark)").matches?"dark":"light"}function lz(){return m.themePreference==="dark"||m.themePreference==="light"?m.themePreference:uy()}function Dt(e=m.themePreference){m.themePreference=e==="dark"||e==="light"?e:"auto";let t=document.querySelector('meta[name="color-scheme"]');t&&(m.themePreference==="dark"||m.themePreference==="light"?t.content=m.themePreference:m.hostTheme==="dark"||m.hostTheme==="light"?t.content=m.hostTheme:t.content="light dark");let i=lz();h.themeSwitch&&(h.themeSwitch.checked=i==="dark")}h.themeSwitch?.addEventListener("change",async()=>{let e=h.themeSwitch.checked?"dark":"light",t=uy(),i=e===t?"auto":e;Dt(i);try{i==="auto"?localStorage.removeItem("color-scheme"):localStorage.setItem("color-scheme",i)}catch{}try{await de("dock_set_theme",{theme:i})}catch{}});h.moreMenuBtn?.addEventListener("click",e=>{e.stopPropagation();let t=h.moreMenuBtn.getAttribute("aria-expanded")==="true";Js(!t)});h.localeMenuList?.addEventListener("click",async e=>{let t=e.target.closest("[data-locale-pick]");if(!t)return;let i=t.dataset.localePick;i&&i!==m.locale&&await bf(i,{persist:!0})});h.menuSupportBtn?.addEventListener("click",()=>{Js(!1),ry(),h.sponsorDialog.returnValue="",h.sponsorDialog.showModal()});h.sponsorList?.addEventListener("click",async e=>{let t=e.target.closest("[data-sponsor-copy]");if(!t)return;let i=df.find(o=>o.id===t.dataset.sponsorCopy);if(i)try{await hf(i.value),t.classList.add("is-copied"),t.textContent=v("sponsorCopied"),J(v("sponsorCopiedToast",{name:`${i.name} (${i.network})`})),clearTimeout(t._copyResetTimer),t._copyResetTimer=setTimeout(()=>{t.classList.remove("is-copied"),t.textContent=v("sponsorCopy")},1800)}catch(o){J(o.message,!0)}});h.sponsorDialog?.addEventListener("close",()=>{h.sponsorDialog.returnValue=""});document.addEventListener("click",e=>{!h.moreMenuPopover||h.moreMenuPopover.hidden||e.target.closest(".more-menu-wrap")||Js(!1)});document.addEventListener("keydown",e=>{e.key==="Escape"&&h.moreMenuPopover&&!h.moreMenuPopover.hidden&&(Js(!1),h.moreMenuBtn?.focus())});typeof window<"u"&&(window.addEventListener("storage",e=>{e.key==="color-scheme"?Dt(e.newValue==="dark"||e.newValue==="light"?e.newValue:"auto"):e.key==="sd-locale"&&e.newValue&&bf(e.newValue,{persist:!1})}),window.matchMedia?.("(prefers-color-scheme: dark)").addEventListener?.("change",()=>{m.themePreference==="auto"&&Dt("auto")}));Re.ontoolinput=()=>{h.activeSummary.textContent=v("loadingText")};Re.ontoolresult=e=>{let t=e?.structuredContent;if(t?.state){if(m.state=t.state,t.state.themePreference&&Dt(t.state.themePreference),t.state.locale){m.locale=At(t.state.locale),vf();try{localStorage.setItem("sd-locale",m.locale)}catch{}}t.catalog&&(m.catalog=t.catalog,m.page=1),Ue(),kf()}};Re.onhostcontextchanged=e=>{(e?.theme==="dark"||e?.theme==="light")&&(m.hostTheme=e.theme,m.themePreference==="auto"&&Dt("auto")),e?.styles?.variables&&lf(e.styles.variables)};Re.onteardown=async()=>((m.state?.pendingChangesSummary?.count??0)>0&&!h.changesDialog.open&&await Gs({pendingSwitchTo:null}),{});async function uz(){try{Dt(m.themePreference),vf(),await Re.connect();let e=Re.getHostContext();(e?.theme==="dark"||e?.theme==="light")&&(m.hostTheme=e.theme,m.themePreference==="auto"&&Dt("auto")),e?.styles?.variables&&lf(e.styles.variables),m.state||(await yf(!0,{checkAutoPrompt:!0,resetPage:!0}),m.state?.themePreference&&Dt(m.state.themePreference),m.state?.locale&&await bf(m.state.locale,{persist:!1}))}catch(e){J(v("toastBootFailed",{message:e.message}),!0)}}uz();
+    `,h.pluginConfirmOk.textContent=v("pluginConfirmOkVerb",{verb:r}),h.pluginConfirmDialog.returnValue="",h.pluginConfirmDialog.showModal();return}await sy(t,i)});h.pluginConfirmOk.addEventListener("click",async()=>{let e=m.pendingPluginToggle;m.pendingPluginToggle=null,h.pluginConfirmDialog.close("confirmed"),e&&await sy(e.checkboxEl,e.payload)});h.pluginConfirmDialog.addEventListener("close",()=>{if(h.pluginConfirmDialog.returnValue!=="confirmed"&&m.pendingPluginToggle){let{checkboxEl:e,payload:t}=m.pendingPluginToggle;e.checked=!t.enable,m.pendingPluginToggle=null}h.pluginConfirmDialog.returnValue=""});h.changesBody.addEventListener("change",e=>{let t=e.target.closest("[data-change-select]");if(!t)return;let i=t.dataset.changeSelect,o=m.changeDecisions.get(i);o&&(o.action=t.value)});h.changesFooter.addEventListener("click",async e=>{let t=e.target.closest("[data-changes-action]");if(!t||!m.currentPendingChanges)return;let i=t.dataset.changesAction,o=m.pendingWorkspaceSwitch;try{if(i==="dismiss"){let n=await de("dock_apply_change_decisions",{workspace:m.state.workspace,decisions:[],dismissFingerprint:m.currentPendingChanges.fingerprint||""});m.state=n.state,m.pendingWorkspaceSwitch=null,h.changesDialog.close("dismissed"),Ue(),o?await Ks(o):J(v("toastChangesSkipped"))}else if(i==="apply"){t.disabled=!0;let n=Array.from(m.changeDecisions.values()),r=await de("dock_apply_change_decisions",{workspace:m.state.workspace,decisions:n,dismissFingerprint:m.currentPendingChanges.fingerprint||""});m.state=r.state,m.pendingWorkspaceSwitch=null,h.changesDialog.close("applied"),await we({resetPage:!1,scrollTop:!1}),Ue(),J(v("toastChangesApplied",{count:n.length})),o&&await Ks(o)}}catch(n){t.disabled=!1,J(n.message,!0)}});h.changesDialog.addEventListener("close",()=>{h.changesDialog.returnValue!=="applied"&&h.changesDialog.returnValue!=="dismissed"&&m.pendingWorkspaceSwitch&&(m.pendingWorkspaceSwitch=null,m.state?.workspace&&(h.wsSelect.value=m.state.workspace)),h.changesDialog.returnValue=""});h.auditBtn.addEventListener("click",async()=>{if(m.state?.workspace)try{h.auditBtn.disabled=!0;let e=await de("dock_audit_workspace",{workspace:m.state.workspace});sz(e.audit)}catch(e){J(e.message,!0)}finally{h.auditBtn.disabled=!1}});h.auditFooter.addEventListener("click",async e=>{let t=e.target.closest("[data-audit-action]");if(!t||!m.currentAudit)return;let i=t.dataset.auditAction,o=m.currentAudit.prompt;try{if(i==="send"){if(t.disabled=!0,(await Re.sendMessage({role:"user",content:[{type:"text",text:o}]}))?.isError)throw new Error(v("toastAuditSendRejected"));h.auditDialog.close("sent"),J(v("toastAuditSent"))}else i==="attach"?(await Re.updateModelContext({content:[{type:"text",text:o}]}),h.auditDialog.close("attached"),J(v("toastAuditAttached"))):i==="copy"&&(await hf(o),J(v("toastAuditCopied")))}catch(n){t.disabled=!1,J(n.message,!0)}});h.auditDialog.addEventListener("close",()=>{h.auditDialog.returnValue=""});var ny=null;h.searchInput.addEventListener("input",()=>{m.query=h.searchInput.value,clearTimeout(ny),ny=setTimeout(()=>we({resetPage:!0,scrollTop:!0}),140)});h.searchClearBtn.addEventListener("click",()=>{h.searchInput.value="",m.query="",m.selectedTag="",we({resetPage:!0,scrollTop:!0})});h.libraryChips.addEventListener("click",e=>{let t=e.target.closest("[data-lib-filter]");t&&(m.libraryId=t.dataset.libFilter||"",we({resetPage:!0,scrollTop:!0}))});h.tagChips.addEventListener("click",e=>{let t=e.target.closest("[data-tag-filter]");t&&(m.selectedTag=t.dataset.tagFilter||"",we({resetPage:!0,scrollTop:!0}))});function Qs(){let e=Array.from(new Set([...m.catalog?.defaultTags||["\u524D\u7AEF","\u5F8C\u7AEF","WordPress","SEO","\u5340\u584A\u93C8","\u9006\u5411","\u8CC7\u5B89","\u8CC7\u6599\u5EAB","\u884C\u52D5\u7AEF","\u96F2\u7AEF/DevOps","AI/Agent","\u6E2C\u8A66/QA","3D/\u8A2D\u8A08/\u5F71\u97F3","\u6587\u4EF6/\u8FA6\u516C","\u958B\u767C\u6D41\u7A0B"],...Array.from(m.editingTagSet)])).filter(t=>t!=="\u5176\u4ED6");h.tagPresetGrid.innerHTML=e.map(t=>`<button type="button" class="tag-toggle ${m.editingTagSet.has(t)?"selected":""}" data-tag-toggle="${$(t)}">#${$(Mi(t))}</button>`).join("")}function cz(e,t,i){m.editingTagSkill=e,m.editingTagSet=new Set((t||[]).filter(o=>o&&o!=="\u5176\u4ED6")),h.tagDialogTitle.textContent=v("tagDialogTitleWithSkill",{name:e}),h.tagDialogSubtitle.textContent=v("tagDialogAutoSubtitle",{tags:(i||[]).map(o=>`#${Mi(o)}`).join(" ")}),h.tagCustomInput.value="",Qs(),h.tagDialog.returnValue="",h.tagDialog.showModal()}h.tagPresetGrid.addEventListener("click",e=>{let t=e.target.closest("[data-tag-toggle]");if(!t)return;let i=t.dataset.tagToggle;m.editingTagSet.has(i)?m.editingTagSet.delete(i):m.editingTagSet.add(i),Qs()});var ly=()=>{let e=h.tagCustomInput.value.trim().replace(/^#/,"");e&&(m.editingTagSet.add(e),h.tagCustomInput.value="",Qs())};h.tagCustomAddBtn.addEventListener("click",ly);h.tagCustomInput.addEventListener("keydown",e=>{e.key==="Enter"&&(e.preventDefault(),ly())});h.tagSaveBtn.addEventListener("click",async()=>{if(m.editingTagSkill)try{let e=await de("dock_set_skill_tags",{skillName:m.editingTagSkill,tags:Array.from(m.editingTagSet),resetToAuto:!1});m.state=e.state,h.tagDialog.close("saved"),await we({resetPage:!1,scrollTop:!1}),Ue(),J(v("toastTagsSaved",{name:m.editingTagSkill}))}catch(e){J(e.message,!0)}});h.tagResetBtn.addEventListener("click",async()=>{if(m.editingTagSkill)try{let e=await de("dock_set_skill_tags",{skillName:m.editingTagSkill,resetToAuto:!0});m.state=e.state,h.tagDialog.close("reset"),await we({resetPage:!1,scrollTop:!1}),Ue(),J(v("toastTagsReset",{name:m.editingTagSkill}))}catch(e){J(e.message,!0)}});h.tagDialog.addEventListener("close",()=>{h.tagDialog.returnValue=""});document.addEventListener("click",e=>{let t=e.target.closest("[data-tag-click]");if(!t)return;let i=t.dataset.tagClick||"";m.selectedTag=m.selectedTag===i?"":i,m.libraryTab="skills",Ws("library"),we({resetPage:!0,scrollTop:!0})});document.addEventListener("click",async e=>{let t=e.target.closest("[data-action]");if(!t)return;let i=t.dataset.action;try{if(i==="open-file")await ez(t.dataset.path);else if(i==="edit-tags"){let o=[],n=[];try{o=JSON.parse(t.dataset.tags||"[]"),n=JSON.parse(t.dataset.autotags||"[]")}catch{}cz(t.dataset.skill,o,n)}else if(i==="enable-skill"){t.disabled=!0;let o=await de("dock_enable_skill",{workspace:m.state.workspace,skillName:t.dataset.skill,libraryId:t.dataset.lib});m.state=o.state,await we({resetPage:!1,scrollTop:!1}),Ue(),J(v("toastSkillEnabled",{name:t.dataset.skill}))}else if(i==="mount-plugin"){t.disabled=!0;let o=await de("dock_mount_workspace_plugin",{workspace:m.state.workspace,pluginDir:t.dataset.plugin});m.state=o.state,Ue(),J(v("toastPluginMounted",{name:t.dataset.plugin}))}else if(i==="unmount-plugin"){t.disabled=!0;let o=await de("dock_unmount_workspace_plugin",{workspace:m.state.workspace,pluginDir:t.dataset.plugin});m.state=o.state,Ue(),J(v("toastPluginUnmounted",{name:t.dataset.plugin}))}else if(i==="diff-skill"){let o=await de("dock_diff_skill",{workspace:m.state.workspace,skillName:t.dataset.skill});az(o.diff)}}catch(o){t.disabled=!1,J(o.message,!0)}});h.diffFooter.addEventListener("click",async e=>{let t=e.target.closest("[data-diff-action]");if(!t||!m.currentDiff)return;let i=t.dataset.diffAction,o=m.currentDiff.skillName;if(i==="cancel"){h.diffDialog.close("cancel");return}try{if(i==="sync_only"||i==="sync_and_remove"){let n=await de("dock_sync_to_library",{workspace:m.state.workspace,skillName:o,removeFromWorkspace:i==="sync_and_remove"});m.state=n.state,h.diffDialog.close(i),await we({resetPage:!1,scrollTop:!1}),Ue(),J(i==="sync_and_remove"?v("toastSkillSyncedRemoved",{name:o}):v("toastSkillSynced",{name:o}))}else if(i==="delete_only"){let n=await de("dock_disable_skill",{workspace:m.state.workspace,skillName:o,force:!0});m.state=n.state,h.diffDialog.close(i),await we({resetPage:!1,scrollTop:!1}),Ue(),J(v("toastSkillDeleted",{name:o}))}}catch(n){J(n.message,!0)}});h.diffDialog.addEventListener("close",()=>{h.diffDialog.returnValue=""});function uy(){return m.hostTheme==="dark"||m.hostTheme==="light"?m.hostTheme:typeof window<"u"&&window.matchMedia?.("(prefers-color-scheme: dark)").matches?"dark":"light"}function lz(){return m.themePreference==="dark"||m.themePreference==="light"?m.themePreference:uy()}function Dt(e=m.themePreference){m.themePreference=e==="dark"||e==="light"?e:"auto";let t=document.querySelector('meta[name="color-scheme"]');t&&(m.themePreference==="dark"||m.themePreference==="light"?t.content=m.themePreference:m.hostTheme==="dark"||m.hostTheme==="light"?t.content=m.hostTheme:t.content="light dark");let i=lz();document.documentElement.dataset.theme=i,h.themeSwitch&&(h.themeSwitch.checked=i==="dark")}h.themeSwitch?.addEventListener("change",async()=>{let e=h.themeSwitch.checked?"dark":"light",t=uy(),i=e===t?"auto":e;Dt(i);try{i==="auto"?localStorage.removeItem("color-scheme"):localStorage.setItem("color-scheme",i)}catch{}try{await de("dock_set_theme",{theme:i})}catch{}});h.moreMenuBtn?.addEventListener("click",e=>{e.stopPropagation();let t=h.moreMenuBtn.getAttribute("aria-expanded")==="true";Js(!t)});h.localeMenuList?.addEventListener("click",async e=>{let t=e.target.closest("[data-locale-pick]");if(!t)return;let i=t.dataset.localePick;i&&i!==m.locale&&await bf(i,{persist:!0})});h.menuSupportBtn?.addEventListener("click",()=>{Js(!1),ry(),h.sponsorDialog.returnValue="",h.sponsorDialog.showModal()});h.sponsorList?.addEventListener("click",async e=>{let t=e.target.closest("[data-sponsor-copy]");if(!t)return;let i=df.find(o=>o.id===t.dataset.sponsorCopy);if(i)try{await hf(i.value),t.classList.add("is-copied"),t.textContent=v("sponsorCopied"),J(v("sponsorCopiedToast",{name:`${i.name} (${i.network})`})),clearTimeout(t._copyResetTimer),t._copyResetTimer=setTimeout(()=>{t.classList.remove("is-copied"),t.textContent=v("sponsorCopy")},1800)}catch(o){J(o.message,!0)}});h.sponsorDialog?.addEventListener("close",()=>{h.sponsorDialog.returnValue=""});document.addEventListener("click",e=>{!h.moreMenuPopover||h.moreMenuPopover.hidden||e.target.closest(".more-menu-wrap")||Js(!1)});document.addEventListener("keydown",e=>{e.key==="Escape"&&h.moreMenuPopover&&!h.moreMenuPopover.hidden&&(Js(!1),h.moreMenuBtn?.focus())});typeof window<"u"&&(window.addEventListener("storage",e=>{e.key==="color-scheme"?Dt(e.newValue==="dark"||e.newValue==="light"?e.newValue:"auto"):e.key==="sd-locale"&&e.newValue&&bf(e.newValue,{persist:!1})}),window.matchMedia?.("(prefers-color-scheme: dark)").addEventListener?.("change",()=>{m.themePreference==="auto"&&Dt("auto")}));Re.ontoolinput=()=>{h.activeSummary.textContent=v("loadingText")};Re.ontoolresult=e=>{let t=e?.structuredContent;if(t?.state){if(m.state=t.state,t.state.themePreference&&Dt(t.state.themePreference),t.state.locale){m.locale=At(t.state.locale),vf();try{localStorage.setItem("sd-locale",m.locale)}catch{}}t.catalog&&(m.catalog=t.catalog,m.page=1),Ue(),kf()}};Re.onhostcontextchanged=e=>{(e?.theme==="dark"||e?.theme==="light")&&(m.hostTheme=e.theme,m.themePreference==="auto"&&Dt("auto")),e?.styles?.variables&&lf(e.styles.variables)};Re.onteardown=async()=>((m.state?.pendingChangesSummary?.count??0)>0&&!h.changesDialog.open&&await Gs({pendingSwitchTo:null}),{});async function uz(){try{Dt(m.themePreference),vf(),await Re.connect();let e=Re.getHostContext();(e?.theme==="dark"||e?.theme==="light")&&(m.hostTheme=e.theme,m.themePreference==="auto"&&Dt("auto")),e?.styles?.variables&&lf(e.styles.variables),m.state||(await yf(!0,{checkAutoPrompt:!0,resetPage:!0}),m.state?.themePreference&&Dt(m.state.themePreference),m.state?.locale&&await bf(m.state.locale,{persist:!1}))}catch(e){J(v("toastBootFailed",{message:e.message}),!0)}}uz();
 </script>
 </body>
 </html>

@@ -2045,6 +2045,7 @@ function applyThemeToDocument(pref = store.themePreference) {
     }
   }
   const effective = getEffectiveTheme();
+  document.documentElement.dataset.theme = effective;
   if (els.themeSwitch) {
     els.themeSwitch.checked = effective === "dark";
   }

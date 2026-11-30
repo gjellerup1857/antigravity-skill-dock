@@ -65,107 +65,109 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --sd-bg: #11161f;
-    --sd-surface: #1b2332;
+    --sd-bg: #10151e;
+    --sd-surface: #1a2230;
     --sd-surface-alt: #242f42;
-    --sd-surface-readonly: #1f2839;
-    --sd-surface-disabled: #161d2a;
-    --sd-tab-active-bg: #2c3a52;
-    --sd-panel-shadow: 0 6px 20px rgba(0, 0, 0, 0.34);
-    --sd-text: #f3f6fb;
-    --sd-text-muted: #c2cedf;
-    --sd-text-subtle: #98a9bf;
-    --sd-text-disabled-title: #c3cfdf;
-    --sd-text-disabled-desc: #96a7bd;
-    --sd-border: #2f3c52;
-    --sd-border-strong: #445571;
+    --sd-surface-readonly: #1e2738;
+    --sd-surface-disabled: #151c28;
+    --sd-tab-active-bg: #2f3e57;
+    --sd-panel-shadow: 0 6px 20px rgba(0, 0, 0, 0.36);
+    --sd-text: #ffffff;
+    --sd-text-muted: #e6edf6;
+    --sd-text-subtle: #c4d1e3;
+    --sd-text-disabled-title: #e2eaf4;
+    --sd-text-disabled-desc: #c2d0e2;
+    --sd-border: #334158;
+    --sd-border-strong: #4b5e7c;
 
-    --sd-accent: #8b95ff;
+    --sd-accent: #a5b4fc;
     --sd-btn-primary-bg: #5558ee;
     --sd-btn-primary-hover: #6568f6;
     --sd-btn-primary-fg: #ffffff;
-    --sd-accent-soft: rgba(139, 149, 255, 0.20);
-    --sd-success: #4ade80;
-    --sd-success-bg: rgba(34, 197, 94, 0.20);
-    --sd-warning: #fbbf24;
-    --sd-warning-bg: rgba(245, 158, 11, 0.20);
-    --sd-danger: #fca5a5;
-    --sd-danger-bg: rgba(239, 68, 68, 0.22);
-    --sd-info: #7dd3fc;
-    --sd-info-bg: rgba(56, 189, 248, 0.20);
+    --sd-accent-soft: rgba(165, 180, 252, 0.22);
+    --sd-success: #86efac;
+    --sd-success-bg: rgba(34, 197, 94, 0.22);
+    --sd-warning: #fde047;
+    --sd-warning-bg: rgba(245, 158, 11, 0.22);
+    --sd-danger: #fecaca;
+    --sd-danger-bg: rgba(239, 68, 68, 0.24);
+    --sd-info: #bae6fd;
+    --sd-info-bg: rgba(56, 189, 248, 0.22);
 
-    /* Domain Tag Palette — High-Contrast Accessible Dark */
-    --tag-frontend-bg: rgba(96, 165, 250, 0.18);   --tag-frontend-fg: #93c5fd;   --tag-frontend-bd: rgba(147, 197, 253, 0.34);
-    --tag-backend-bg: rgba(52, 211, 153, 0.18);    --tag-backend-fg: #6ee7b7;    --tag-backend-bd: rgba(110, 231, 183, 0.34);
-    --tag-wordpress-bg: rgba(56, 189, 248, 0.18);  --tag-wordpress-fg: #7dd3fc;  --tag-wordpress-bd: rgba(125, 211, 252, 0.34);
-    --tag-seo-bg: rgba(251, 191, 36, 0.18);        --tag-seo-fg: #fcd34d;        --tag-seo-bd: rgba(252, 211, 77, 0.34);
-    --tag-blockchain-bg: rgba(192, 132, 252, 0.19);--tag-blockchain-fg: #d8b4fe; --tag-blockchain-bd: rgba(216, 180, 254, 0.34);
-    --tag-reverse-bg: rgba(248, 113, 113, 0.19);   --tag-reverse-fg: #fca5a5;    --tag-reverse-bd: rgba(252, 165, 165, 0.34);
-    --tag-security-bg: rgba(251, 113, 133, 0.19);  --tag-security-fg: #fda4af;   --tag-security-bd: rgba(253, 164, 175, 0.34);
-    --tag-database-bg: rgba(45, 212, 191, 0.18);   --tag-database-fg: #5eead4;   --tag-database-bd: rgba(94, 234, 212, 0.34);
-    --tag-mobile-bg: rgba(129, 140, 248, 0.20);    --tag-mobile-fg: #a5b4fc;     --tag-mobile-bd: rgba(165, 180, 252, 0.36);
-    --tag-devops-bg: rgba(251, 146, 60, 0.20);     --tag-devops-fg: #fdba74;     --tag-devops-bd: rgba(253, 186, 116, 0.36);
-    --tag-ai-bg: rgba(192, 132, 252, 0.20);        --tag-ai-fg: #e9d5ff;         --tag-ai-bd: rgba(216, 180, 254, 0.36);
-    --tag-qa-bg: rgba(74, 222, 128, 0.18);         --tag-qa-fg: #86efac;         --tag-qa-bd: rgba(134, 239, 172, 0.34);
-    --tag-creative-bg: rgba(244, 114, 182, 0.19);  --tag-creative-fg: #f9a8d4;   --tag-creative-bd: rgba(249, 168, 212, 0.34);
-    --tag-docs-bg: rgba(148, 163, 184, 0.20);      --tag-docs-fg: #e2e8f0;       --tag-docs-bd: rgba(203, 213, 225, 0.34);
-    --tag-workflow-bg: rgba(148, 163, 184, 0.18);  --tag-workflow-fg: #cbd5e1;   --tag-workflow-bd: rgba(203, 213, 225, 0.32);
+    /* Domain Tag Palette — Bright High-Contrast Dark (WCAG AAA) */
+    --tag-frontend-bg: rgba(96, 165, 250, 0.22);   --tag-frontend-fg: #bfdbfe;   --tag-frontend-bd: rgba(191, 219, 254, 0.42);
+    --tag-backend-bg: rgba(52, 211, 153, 0.22);    --tag-backend-fg: #a7f3d0;    --tag-backend-bd: rgba(167, 243, 208, 0.42);
+    --tag-wordpress-bg: rgba(56, 189, 248, 0.22);  --tag-wordpress-fg: #bae6fd;  --tag-wordpress-bd: rgba(186, 230, 253, 0.42);
+    --tag-seo-bg: rgba(251, 191, 36, 0.22);        --tag-seo-fg: #fde68a;        --tag-seo-bd: rgba(253, 230, 138, 0.42);
+    --tag-blockchain-bg: rgba(192, 132, 252, 0.22);--tag-blockchain-fg: #e9d5ff; --tag-blockchain-bd: rgba(233, 213, 255, 0.42);
+    --tag-reverse-bg: rgba(248, 113, 113, 0.22);   --tag-reverse-fg: #fecaca;    --tag-reverse-bd: rgba(254, 202, 202, 0.42);
+    --tag-security-bg: rgba(251, 113, 133, 0.22);  --tag-security-fg: #fecdd3;   --tag-security-bd: rgba(254, 205, 211, 0.42);
+    --tag-database-bg: rgba(45, 212, 191, 0.22);   --tag-database-fg: #99f6e4;   --tag-database-bd: rgba(153, 246, 228, 0.42);
+    --tag-mobile-bg: rgba(129, 140, 248, 0.24);    --tag-mobile-fg: #c7d2fe;     --tag-mobile-bd: rgba(199, 210, 254, 0.44);
+    --tag-devops-bg: rgba(251, 146, 60, 0.24);     --tag-devops-fg: #fed7aa;     --tag-devops-bd: rgba(254, 215, 170, 0.44);
+    --tag-ai-bg: rgba(192, 132, 252, 0.24);        --tag-ai-fg: #f3e8ff;         --tag-ai-bd: rgba(243, 232, 255, 0.44);
+    --tag-qa-bg: rgba(74, 222, 128, 0.22);         --tag-qa-fg: #bbf7d0;         --tag-qa-bd: rgba(187, 247, 208, 0.42);
+    --tag-creative-bg: rgba(244, 114, 182, 0.22);  --tag-creative-fg: #fbcfe8;   --tag-creative-bd: rgba(251, 207, 232, 0.42);
+    --tag-docs-bg: rgba(148, 163, 184, 0.24);      --tag-docs-fg: #f1f5f9;       --tag-docs-bd: rgba(226, 232, 240, 0.42);
+    --tag-workflow-bg: rgba(148, 163, 184, 0.22);  --tag-workflow-fg: #e2e8f0;   --tag-workflow-bd: rgba(226, 232, 240, 0.40);
 
-    --sd-scroll-thumb: rgba(148, 163, 184, 0.42);
+    --sd-scroll-thumb: rgba(148, 163, 184, 0.48);
   }
 }
 
-/* Reflect <meta name="color-scheme"> override back into CSS per modern-web-guidance/dark-mode-toggle */
+/* Reflect <meta name="color-scheme"> and [data-theme] override back into CSS */
+:root[data-theme="dark"],
 :root:has(> head > meta[name="color-scheme"][content="dark"]) {
   color-scheme: dark;
-  --sd-bg: #11161f;
-  --sd-surface: #1b2332;
+  --sd-bg: #10151e;
+  --sd-surface: #1a2230;
   --sd-surface-alt: #242f42;
-  --sd-surface-readonly: #1f2839;
-  --sd-surface-disabled: #161d2a;
-  --sd-tab-active-bg: #2c3a52;
-  --sd-panel-shadow: 0 6px 20px rgba(0, 0, 0, 0.34);
-  --sd-text: #f3f6fb;
-  --sd-text-muted: #c2cedf;
-  --sd-text-subtle: #98a9bf;
-  --sd-text-disabled-title: #c3cfdf;
-  --sd-text-disabled-desc: #96a7bd;
-  --sd-border: #2f3c52;
-  --sd-border-strong: #445571;
+  --sd-surface-readonly: #1e2738;
+  --sd-surface-disabled: #151c28;
+  --sd-tab-active-bg: #2f3e57;
+  --sd-panel-shadow: 0 6px 20px rgba(0, 0, 0, 0.36);
+  --sd-text: #ffffff;
+  --sd-text-muted: #e6edf6;
+  --sd-text-subtle: #c4d1e3;
+  --sd-text-disabled-title: #e2eaf4;
+  --sd-text-disabled-desc: #c2d0e2;
+  --sd-border: #334158;
+  --sd-border-strong: #4b5e7c;
 
-  --sd-accent: #8b95ff;
+  --sd-accent: #a5b4fc;
   --sd-btn-primary-bg: #5558ee;
   --sd-btn-primary-hover: #6568f6;
   --sd-btn-primary-fg: #ffffff;
-  --sd-accent-soft: rgba(139, 149, 255, 0.20);
-  --sd-success: #4ade80;
-  --sd-success-bg: rgba(34, 197, 94, 0.20);
-  --sd-warning: #fbbf24;
-  --sd-warning-bg: rgba(245, 158, 11, 0.20);
-  --sd-danger: #fca5a5;
-  --sd-danger-bg: rgba(239, 68, 68, 0.22);
-  --sd-info: #7dd3fc;
-  --sd-info-bg: rgba(56, 189, 248, 0.20);
+  --sd-accent-soft: rgba(165, 180, 252, 0.22);
+  --sd-success: #86efac;
+  --sd-success-bg: rgba(34, 197, 94, 0.22);
+  --sd-warning: #fde047;
+  --sd-warning-bg: rgba(245, 158, 11, 0.22);
+  --sd-danger: #fecaca;
+  --sd-danger-bg: rgba(239, 68, 68, 0.24);
+  --sd-info: #bae6fd;
+  --sd-info-bg: rgba(56, 189, 248, 0.22);
 
-  --tag-frontend-bg: rgba(96, 165, 250, 0.18);   --tag-frontend-fg: #93c5fd;   --tag-frontend-bd: rgba(147, 197, 253, 0.34);
-  --tag-backend-bg: rgba(52, 211, 153, 0.18);    --tag-backend-fg: #6ee7b7;    --tag-backend-bd: rgba(110, 231, 183, 0.34);
-  --tag-wordpress-bg: rgba(56, 189, 248, 0.18);  --tag-wordpress-fg: #7dd3fc;  --tag-wordpress-bd: rgba(125, 211, 252, 0.34);
-  --tag-seo-bg: rgba(251, 191, 36, 0.18);        --tag-seo-fg: #fcd34d;        --tag-seo-bd: rgba(252, 211, 77, 0.34);
-  --tag-blockchain-bg: rgba(192, 132, 252, 0.19);--tag-blockchain-fg: #d8b4fe; --tag-blockchain-bd: rgba(216, 180, 254, 0.34);
-  --tag-reverse-bg: rgba(248, 113, 113, 0.19);   --tag-reverse-fg: #fca5a5;    --tag-reverse-bd: rgba(252, 165, 165, 0.34);
-  --tag-security-bg: rgba(251, 113, 133, 0.19);  --tag-security-fg: #fda4af;   --tag-security-bd: rgba(253, 164, 175, 0.34);
-  --tag-database-bg: rgba(45, 212, 191, 0.18);   --tag-database-fg: #5eead4;   --tag-database-bd: rgba(94, 234, 212, 0.34);
-  --tag-mobile-bg: rgba(129, 140, 248, 0.20);    --tag-mobile-fg: #a5b4fc;     --tag-mobile-bd: rgba(165, 180, 252, 0.36);
-  --tag-devops-bg: rgba(251, 146, 60, 0.20);     --tag-devops-fg: #fdba74;     --tag-devops-bd: rgba(253, 186, 116, 0.36);
-  --tag-ai-bg: rgba(192, 132, 252, 0.20);        --tag-ai-fg: #e9d5ff;         --tag-ai-bd: rgba(216, 180, 254, 0.36);
-  --tag-qa-bg: rgba(74, 222, 128, 0.18);         --tag-qa-fg: #86efac;         --tag-qa-bd: rgba(134, 239, 172, 0.34);
-  --tag-creative-bg: rgba(244, 114, 182, 0.19);  --tag-creative-fg: #f9a8d4;   --tag-creative-bd: rgba(249, 168, 212, 0.34);
-  --tag-docs-bg: rgba(148, 163, 184, 0.20);      --tag-docs-fg: #e2e8f0;       --tag-docs-bd: rgba(203, 213, 225, 0.34);
-  --tag-workflow-bg: rgba(148, 163, 184, 0.18);  --tag-workflow-fg: #cbd5e1;   --tag-workflow-bd: rgba(203, 213, 225, 0.32);
+  --tag-frontend-bg: rgba(96, 165, 250, 0.22);   --tag-frontend-fg: #bfdbfe;   --tag-frontend-bd: rgba(191, 219, 254, 0.42);
+  --tag-backend-bg: rgba(52, 211, 153, 0.22);    --tag-backend-fg: #a7f3d0;    --tag-backend-bd: rgba(167, 243, 208, 0.42);
+  --tag-wordpress-bg: rgba(56, 189, 248, 0.22);  --tag-wordpress-fg: #bae6fd;  --tag-wordpress-bd: rgba(186, 230, 253, 0.42);
+  --tag-seo-bg: rgba(251, 191, 36, 0.22);        --tag-seo-fg: #fde68a;        --tag-seo-bd: rgba(253, 230, 138, 0.42);
+  --tag-blockchain-bg: rgba(192, 132, 252, 0.22);--tag-blockchain-fg: #e9d5ff; --tag-blockchain-bd: rgba(233, 213, 255, 0.42);
+  --tag-reverse-bg: rgba(248, 113, 113, 0.22);   --tag-reverse-fg: #fecaca;    --tag-reverse-bd: rgba(254, 202, 202, 0.42);
+  --tag-security-bg: rgba(251, 113, 133, 0.22);  --tag-security-fg: #fecdd3;   --tag-security-bd: rgba(254, 205, 211, 0.42);
+  --tag-database-bg: rgba(45, 212, 191, 0.22);   --tag-database-fg: #99f6e4;   --tag-database-bd: rgba(153, 246, 228, 0.42);
+  --tag-mobile-bg: rgba(129, 140, 248, 0.24);    --tag-mobile-fg: #c7d2fe;     --tag-mobile-bd: rgba(199, 210, 254, 0.44);
+  --tag-devops-bg: rgba(251, 146, 60, 0.24);     --tag-devops-fg: #fed7aa;     --tag-devops-bd: rgba(254, 215, 170, 0.44);
+  --tag-ai-bg: rgba(192, 132, 252, 0.24);        --tag-ai-fg: #f3e8ff;         --tag-ai-bd: rgba(243, 232, 255, 0.44);
+  --tag-qa-bg: rgba(74, 222, 128, 0.22);         --tag-qa-fg: #bbf7d0;         --tag-qa-bd: rgba(187, 247, 208, 0.42);
+  --tag-creative-bg: rgba(244, 114, 182, 0.22);  --tag-creative-fg: #fbcfe8;   --tag-creative-bd: rgba(251, 207, 232, 0.42);
+  --tag-docs-bg: rgba(148, 163, 184, 0.24);      --tag-docs-fg: #f1f5f9;       --tag-docs-bd: rgba(226, 232, 240, 0.42);
+  --tag-workflow-bg: rgba(148, 163, 184, 0.22);  --tag-workflow-fg: #e2e8f0;   --tag-workflow-bd: rgba(226, 232, 240, 0.40);
 
-  --sd-scroll-thumb: rgba(148, 163, 184, 0.42);
+  --sd-scroll-thumb: rgba(148, 163, 184, 0.48);
 }
 
+:root[data-theme="light"],
 :root:has(> head > meta[name="color-scheme"][content="light"]) {
   color-scheme: light;
   --sd-bg: #edf1f6;
@@ -656,7 +658,7 @@ html, body {
 
 .text-input::placeholder {
   color: var(--sd-text-subtle);
-  opacity: 0.9;
+  opacity: 1;
 }
 
 .ws-select {
@@ -1092,7 +1094,7 @@ html, body {
 
 .item-card-disabled .tag-pill,
 .item-card-disabled .badge {
-  opacity: 0.88;
+  opacity: 1;
 }
 
 .badge-readonly {
