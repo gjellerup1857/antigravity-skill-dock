@@ -135,6 +135,7 @@
               <button id="tab-skills" type="button" class="tab-btn" role="tab" aria-selected="true">Skills(0)</button>
               <button id="tab-rules" type="button" class="tab-btn" role="tab" aria-selected="false">Rules(0)</button>
               <button id="tab-agents" type="button" class="tab-btn" role="tab" aria-selected="false">Agents(0)</button>
+              <button id="tab-mcps" type="button" class="tab-btn" role="tab" aria-selected="false">MCP(0)</button>
             </div>
             <span class="spacer"></span>
             <div class="header-actions">
@@ -166,12 +167,20 @@
           <div class="section-header folder-panel-top">
             <div class="tabs" role="tablist">
               <button id="lib-tab-skills" type="button" class="tab-btn" role="tab" aria-selected="true">Skills(0)</button>
+              <button id="lib-tab-mcps" type="button" class="tab-btn" role="tab" aria-selected="false">MCP(0)</button>
               <button id="lib-tab-plugins" type="button" class="tab-btn" role="tab" aria-selected="false">Plugins(0)</button>
             </div>
             <span class="spacer"></span>
             <div class="header-actions">
               <button id="mixer-btn" type="button" class="btn btn-xs btn-primary" data-i18n-title="btnMixerTitle" title="Analyze duplicates and overlaps in Skill Mixer">Skill Mixer</button>
+              <button id="add-mcp-btn" type="button" class="btn btn-xs btn-primary" data-i18n="btnAddMcp" data-i18n-title="btnAddMcpTitle" title="Paste MCP JSON config to save into MCP library" hidden>+ Add MCP</button>
               <button id="refresh-library-btn" type="button" class="btn btn-xs" data-i18n="btnRefresh" data-i18n-title="btnRefreshTitle" title="Rescan workspace and libraries">Refresh</button>
+            </div>
+          </div>
+          <div id="mcp-search-bar" class="search-bar" hidden>
+            <div class="search-row">
+              <input id="mcp-search-input" type="search" class="text-input search-input" data-i18n-placeholder="mcpLibSearchPlaceholder" data-i18n-aria="mcpLibSearchAria" placeholder="Filter library MCP servers…" aria-label="Filter library MCP servers">
+              <button id="mcp-search-clear-btn" type="button" class="btn btn-xs" data-i18n="btnClear">Clear</button>
             </div>
           </div>
           <div id="skills-search-bar" class="search-bar">
@@ -312,6 +321,44 @@
     <div class="dialog-footer">
       <span class="spacer"></span>
       <form method="dialog"><button type="submit" class="btn btn-primary" data-i18n="btnClose" autofocus>Close</button></form>
+    </div>
+  </dialog>
+
+  <!-- Native Modal 8: Add MCP Server to Library -->
+  <dialog id="mcp-add-dialog" aria-labelledby="mcp-add-title">
+    <div class="dialog-header">
+      <h1 id="mcp-add-title" data-i18n="mcpAddDialogTitle">Add MCP Server to Library</h1>
+      <form method="dialog"><button type="submit" class="btn btn-xs btn-ghost" data-i18n-aria="btnClose" aria-label="Close">✕</button></form>
+    </div>
+    <div class="dialog-body">
+      <p id="mcp-add-hint" class="mcp-dialog-hint"></p>
+      <textarea id="mcp-add-textarea" class="mcp-json-input" rows="10" spellcheck="false" data-i18n-placeholder="mcpAddPlaceholder" placeholder=""></textarea>
+      <div id="mcp-add-error" class="mcp-dialog-error" role="alert" hidden></div>
+    </div>
+    <div class="dialog-footer">
+      <span class="spacer"></span>
+      <form method="dialog"><button type="submit" class="btn" data-i18n="btnCancel">Cancel</button></form>
+      <button id="mcp-add-submit-btn" type="button" class="btn btn-primary" data-i18n="mcpAddSubmit">Save to Library</button>
+    </div>
+  </dialog>
+
+  <!-- Native Modal 9: Move Global MCP to Library (Offload) -->
+  <dialog id="mcp-move-dialog" aria-labelledby="mcp-move-title">
+    <div class="dialog-header">
+      <h1 id="mcp-move-title" data-i18n="mcpMoveDialogTitle">Move Global MCP to Library</h1>
+      <form method="dialog"><button type="submit" class="btn btn-xs btn-ghost" data-i18n-aria="btnClose" aria-label="Close">✕</button></form>
+    </div>
+    <div class="dialog-body">
+      <div id="mcp-move-body" class="mcp-dialog-hint"></div>
+      <label class="mcp-move-check">
+        <input id="mcp-move-mount-chk" type="checkbox">
+        <span id="mcp-move-mount-label"></span>
+      </label>
+    </div>
+    <div class="dialog-footer">
+      <span class="spacer"></span>
+      <form method="dialog"><button type="submit" class="btn" data-i18n="btnCancel" autofocus>Cancel</button></form>
+      <button id="mcp-move-confirm-btn" type="button" class="btn btn-primary" data-i18n="mcpMoveConfirmBtn">Move to Library</button>
     </div>
   </dialog>
 

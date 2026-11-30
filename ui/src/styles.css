@@ -1923,3 +1923,102 @@ dialog::backdrop {
   color: var(--sd-text-subtle);
   line-height: 1.45;
 }
+
+/* MCP Cards & Add / Move Modals */
+.badge-mcp-stdio {
+  background: var(--tag-backend-bg);
+  color: var(--tag-backend-fg);
+  border: 1px solid var(--tag-backend-bd);
+}
+
+.badge-mcp-http {
+  background: var(--tag-ai-bg);
+  color: var(--tag-ai-fg);
+  border: 1px solid var(--tag-ai-bd);
+}
+
+.mcp-endpoint {
+  font-family: var(--sd-mono);
+  font-size: 11.5px;
+  color: var(--sd-text-muted);
+  word-break: break-all;
+}
+
+.mcp-secret-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--sd-mono);
+  font-size: 11px;
+  color: var(--sd-text-subtle);
+}
+
+.mcp-dialog-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--sd-text-muted);
+}
+
+.mcp-dialog-hint code {
+  font-family: var(--sd-mono);
+  font-size: 11.5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--sd-surface-alt);
+  color: var(--sd-text);
+  border: 1px solid var(--sd-border);
+}
+
+.mcp-json-input {
+  width: 100%;
+  min-height: 170px;
+  padding: 10px 12px;
+  border-radius: var(--sd-radius-sm);
+  border: 1px solid var(--sd-border-strong);
+  background: var(--sd-bg);
+  color: var(--sd-text);
+  font-family: var(--sd-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.mcp-json-input:focus {
+  outline: 2px solid var(--sd-accent);
+  outline-offset: 1px;
+  border-color: var(--sd-accent);
+}
+
+.mcp-dialog-error {
+  padding: 8px 10px;
+  border-radius: var(--sd-radius-sm);
+  background: var(--sd-danger-bg);
+  color: var(--sd-danger);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.mcp-move-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--sd-radius-sm);
+  border: 1px solid var(--sd-border);
+  background: var(--sd-surface-alt);
+  color: var(--sd-text);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.mcp-move-check input[type="checkbox"] {
+  accent-color: var(--sd-accent);
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  flex: 0 0 auto;
+}

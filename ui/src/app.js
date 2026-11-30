@@ -19,7 +19,7 @@ if (typeof HTMLInputElement !== "undefined" && !("switch" in HTMLInputElement.pr
   document.documentElement.classList.add("no-native-switch");
 }
 
-const app = new App({ name: "Skill Dock", version: "1.0.0" }, {});
+const app = new App({ name: "Skill Dock", version: "1.1.0" }, {});
 
 function readInitialLocale() {
   try {
@@ -36,10 +36,11 @@ const store = {
   catalog: null,
   locale: readInitialLocale(), // 'en' | 'zh-TW' | 'zh-CN' | 'ja' | 'ko'
   mainTab: "project", // 'project' | 'library'
-  activeTab: "skills", // 'skills' | 'rules' | 'agents'
+  activeTab: "skills", // 'skills' | 'rules' | 'agents' | 'mcps'
   activeScopeFilter: "all", // 'all' | 'workspace' | 'global' | 'system'
   activeQuery: "",
-  libraryTab: "skills", // 'skills' | 'plugins'
+  libraryTab: "skills", // 'skills' | 'mcps' | 'plugins'
+  mcpLibQuery: "",
   query: "",
   libraryId: "",
   selectedTag: "",
@@ -55,6 +56,7 @@ const store = {
   changeDecisions: new Map(), // id -> { kind, name, action }
   pendingWorkspaceSwitch: null, // target workspace path waiting after change-review modal
   pendingPluginToggle: null, // { checkboxEl, payload }
+  pendingMoveMcp: null, // serverName awaiting offload confirmation
   autoPromptedFingerprint: "",
   editingTagSkill: null,
   editingTagSet: new Set(),
@@ -78,6 +80,7 @@ const els = {
   refreshProjectBtn: $("refresh-project-btn"),
   refreshLibraryBtn: $("refresh-library-btn"),
   mixerBtn: $("mixer-btn"),
+  addMcpBtn: $("add-mcp-btn"),
   mainTabProject: $("main-tab-project"),
   mainTabLibrary: $("main-tab-library"),
   panelProject: $("panel-project"),
@@ -88,13 +91,18 @@ const els = {
   tabSkills: $("tab-skills"),
   tabRules: $("tab-rules"),
   tabAgents: $("tab-agents"),
+  tabMcps: $("tab-mcps"),
   activeSummary: $("active-summary"),
   activeSearchInput: $("active-search-input"),
   activeSearchClear: $("active-search-clear"),
   activeList: $("active-list"),
   libTabSkills: $("lib-tab-skills"),
+  libTabMcps: $("lib-tab-mcps"),
   libTabPlugins: $("lib-tab-plugins"),
   skillsSearchBar: $("skills-search-bar"),
+  mcpSearchBar: $("mcp-search-bar"),
+  mcpSearchInput: $("mcp-search-input"),
+  mcpSearchClearBtn: $("mcp-search-clear-btn"),
   searchInput: $("search-input"),
   searchClearBtn: $("search-clear-btn"),
   libraryChips: $("library-chips"),
@@ -132,6 +140,16 @@ const els = {
   mixerDialog: $("mixer-dialog"),
   mixerBody: $("mixer-body"),
   mixerFooter: $("mixer-footer"),
+  mcpAddDialog: $("mcp-add-dialog"),
+  mcpAddHint: $("mcp-add-hint"),
+  mcpAddTextarea: $("mcp-add-textarea"),
+  mcpAddError: $("mcp-add-error"),
+  mcpAddSubmitBtn: $("mcp-add-submit-btn"),
+  mcpMoveDialog: $("mcp-move-dialog"),
+  mcpMoveBody: $("mcp-move-body"),
+  mcpMoveMountChk: $("mcp-move-mount-chk"),
+  mcpMoveMountLabel: $("mcp-move-mount-label"),
+  mcpMoveConfirmBtn: $("mcp-move-confirm-btn"),
   toast: $("toast"),
 };
 
@@ -452,12 +470,17 @@ function matchesActiveSearch(item, q) {
   const localizedTags = rawTags.map((tg) => tTag(tg));
   const hay = [
     item.name,
+    item.serverName,
     item.dirName,
     item.shortDescription,
     item.summary,
+    item.endpointPreview,
+    item.transport,
     item.sourceLabel,
     item.relPath,
     item.pluginDir,
+    ...(Array.isArray(item.envKeys) ? item.envKeys : []),
+    ...(Array.isArray(item.headerKeys) ? item.headerKeys : []),
     ...rawTags,
     ...localizedTags,
   ]
@@ -468,6 +491,18 @@ function matchesActiveSearch(item, q) {
     .split(/\s+/)
     .filter(Boolean)
     .every((tok) => hay.includes(tok));
+}
+
+function renderMcpSecretsMetaHtml(m) {
+  const parts = [];
+  if (Array.isArray(m.envKeys) && m.envKeys.length) {
+    parts.push(t("mcpEnvKeys", { keys: m.envKeys.join(", ") }));
+  }
+  if (Array.isArray(m.headerKeys) && m.headerKeys.length) {
+    parts.push(t("mcpHeaderKeys", { keys: m.headerKeys.join(", ") }));
+  }
+  if (!parts.length) return "";
+  return `<span class="mcp-secret-keys" title="${escapeHtml(t("mcpSecretsMaskedTip"))}">🔒 ${escapeHtml(parts.join(" · "))}</span>`;
 }
 
 function renderSwitchHtml({
@@ -548,24 +583,30 @@ function renderActiveSection() {
   const glRules = st.globalRules || [];
   const wsAgents = st.activeAgents || [];
   const glAgents = st.globalAgents || [];
+  const wsMcps = st.activeMcps || [];
+  const glMcps = st.globalMcps || [];
 
   const scopedSkills = scopeItemsFor(wsSkills, glSkills, sysSkills);
   const scopedRules = scopeItemsFor(wsRules, glRules, []);
   const scopedAgents = scopeItemsFor(wsAgents, glAgents, []);
+  const scopedMcps = scopeItemsFor(wsMcps, glMcps, []);
 
   const enabledSkillsCount = scopedSkills.filter((x) => x.enabled !== false).length;
   const enabledRulesCount = scopedRules.filter((x) => x.enabled !== false).length;
   const enabledAgentsCount = scopedAgents.filter((x) => x.enabled !== false).length;
+  const enabledMcpsCount = scopedMcps.filter((x) => x.enabled !== false).length;
 
   els.tabSkills.setAttribute("aria-selected", String(store.activeTab === "skills"));
   els.tabRules.setAttribute("aria-selected", String(store.activeTab === "rules"));
   els.tabAgents.setAttribute("aria-selected", String(store.activeTab === "agents"));
+  els.tabMcps.setAttribute("aria-selected", String(store.activeTab === "mcps"));
   els.tabSkills.textContent = `Skills(${enabledSkillsCount})`;
   els.tabRules.textContent = `Rules(${enabledRulesCount})`;
   els.tabAgents.textContent = `Agents(${enabledAgentsCount})`;
+  els.tabMcps.textContent = `MCP(${enabledMcpsCount})`;
 
   // Total effective token pill pinned at bottom-right of Current Project panel
-  const scopedEnabledTokens = [...scopedSkills, ...scopedRules, ...scopedAgents]
+  const scopedEnabledTokens = [...scopedSkills, ...scopedRules, ...scopedAgents, ...scopedMcps]
     .filter((x) => x.enabled !== false && !x.isBuiltin)
     .reduce((acc, x) => acc + (x.tokensEst || 0), 0);
   els.activeSummary.textContent =
@@ -726,7 +767,7 @@ function renderActiveSection() {
         `;
       })
       .join("");
-  } else {
+  } else if (store.activeTab === "agents") {
     const filtered = scopedAgents.filter((x) => matchesActiveSearch(x, q));
     if (!filtered.length) {
       els.activeList.innerHTML = q
@@ -787,6 +828,93 @@ function renderActiveSection() {
                 <div class="item-meta"><span>${escapeHtml(ag.relPath || "")}</span></div>
               </div>
               <span class="item-token">~${ag.tokensEst} tok</span>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+  } else {
+    const filtered = scopedMcps.filter((x) => matchesActiveSearch(x, q));
+    if (!filtered.length) {
+      els.activeList.innerHTML = q
+        ? `<div class="empty-state">${escapeHtml(t("emptyActiveMcpsSearch", { query: store.activeQuery }))}</div>`
+        : store.activeScopeFilter === "system"
+        ? `<div class="empty-state">${escapeHtml(t("emptyActiveMcpsSystem"))}</div>`
+        : `<div class="empty-state">${escapeHtml(t("emptyActiveMcps"))}</div>`;
+      return;
+    }
+
+    els.activeList.innerHTML = filtered
+      .map((m) => {
+        const isEnabled = m.enabled !== false;
+        const isWs = m.scope === "workspace";
+        const cardCls = !isEnabled
+          ? "item-card item-card-disabled"
+          : isWs
+          ? "item-card"
+          : "item-card item-card-readonly";
+        const scopeBadge = isWs
+          ? `<span class="badge badge-scope-project">${escapeHtml(t("badgeProject"))}</span>`
+          : `<span class="badge badge-readonly">${escapeHtml(t("badgeGlobal"))}</span>`;
+        const transportBadge =
+          m.transport === "http"
+            ? `<span class="badge badge-mcp-http">${escapeHtml(t("mcpTransportHttp"))}</span>`
+            : `<span class="badge badge-mcp-stdio">${escapeHtml(t("mcpTransportStdio"))}</span>`;
+        const srcBadge = m.sourceLabel
+          ? `<span class="badge badge-local">${escapeHtml(tSource(m.sourceLabel))}</span>`
+          : "";
+        const toolsBadge =
+          typeof m.toolsCount === "number"
+            ? `<span class="badge badge-neutral">${escapeHtml(t("mcpToolsCount", { count: m.toolsCount }))}</span>`
+            : "";
+        const disabledBadge = !isEnabled
+          ? `<span class="badge badge-neutral">${escapeHtml(t("badgeDisabled"))}</span>`
+          : "";
+        const offloadBtn = m.canMoveToLibrary
+          ? `<button type="button" class="btn btn-xs" data-action="move-global-mcp" data-mcp="${escapeHtml(m.serverName || m.name)}" title="${escapeHtml(t("btnMoveToLibraryTitle"))}">${escapeHtml(t("btnMoveToLibrary"))}</button>`
+          : "";
+        const viewBtn = m.path
+          ? `<button type="button" class="btn btn-xs btn-ghost" data-action="open-file" data-path="${escapeHtml(m.path)}" title="${escapeHtml(t("viewMcpConfigTitle"))}">${escapeHtml(t("btnView"))}</button>`
+          : "";
+        const switchHtml = renderSwitchHtml({
+          kind: "mcp",
+          scope: isWs ? "workspace" : "global",
+          sourceKind: m.sourceKind || "",
+          itemPath: m.path || "",
+          dirName: m.serverName || m.name,
+          pluginDir: m.pluginDir || "",
+          pluginItemCount: m.pluginItemCount || 1,
+          sourceLabel: m.sourceLabel || "",
+          toggleId: m.toggleId || "",
+          enabled: isEnabled,
+          canToggle: m.canToggle !== false,
+          labelText: t("toggleItemAria", { name: m.name }),
+        });
+        const secretsMeta = renderMcpSecretsMetaHtml(m);
+
+        return `
+          <div class="${cardCls}">
+            <div class="item-top">
+              <div class="item-name-group">
+                <span class="item-name">${escapeHtml(m.name)}</span>
+                ${scopeBadge}
+                ${transportBadge}
+                ${srcBadge}
+                ${toolsBadge}
+                ${disabledBadge}
+              </div>
+              <div class="item-actions">
+                ${offloadBtn}
+                ${viewBtn}
+                ${switchHtml}
+              </div>
+            </div>
+            <div class="item-desc mcp-endpoint">${escapeHtml(m.endpointPreview || t("noDescription"))}</div>
+            <div class="item-footer">
+              <div class="item-footer-left">
+                ${secretsMeta}
+              </div>
+              <span class="item-token">~${m.tokensEst} tok</span>
             </div>
           </div>
         `;
@@ -885,14 +1013,91 @@ function renderLibrarySection() {
   if (!st || !cat) return;
 
   const pluginCatalog = st.pluginCatalog || [];
+  const mcpCatalog = st.mcpCatalog || [];
   els.libTabSkills.setAttribute("aria-selected", String(store.libraryTab === "skills"));
+  els.libTabMcps.setAttribute("aria-selected", String(store.libraryTab === "mcps"));
   els.libTabPlugins.setAttribute("aria-selected", String(store.libraryTab === "plugins"));
   els.libTabSkills.textContent = `Skills(${cat.totalInLibraries})`;
+  els.libTabMcps.textContent = t("libTabMcps", { count: mcpCatalog.length });
   els.libTabPlugins.textContent = t("libTabPlugins", { count: pluginCatalog.length });
+
+  els.mixerBtn.hidden = store.libraryTab !== "skills";
+  els.addMcpBtn.hidden = store.libraryTab !== "mcps";
+  els.skillsSearchBar.hidden = store.libraryTab !== "skills";
+  els.mcpSearchBar.hidden = store.libraryTab !== "mcps";
   updateMixerSelectionUi();
 
+  if (store.libraryTab === "mcps") {
+    els.paginationBar.hidden = true;
+    const mq = store.mcpLibQuery.trim().toLowerCase();
+    const filtered = mcpCatalog.filter((m) => matchesActiveSearch(m, mq));
+
+    if (!filtered.length) {
+      els.libraryList.innerHTML =
+        mcpCatalog.length === 0
+          ? `<div class="empty-state">${t("emptyMcpLibrary")}</div>`
+          : `<div class="empty-state">${escapeHtml(t("emptyMcpLibrarySearch", { query: store.mcpLibQuery }))}</div>`;
+      return;
+    }
+
+    els.libraryList.innerHTML = filtered
+      .map((m) => {
+        const transportBadge =
+          m.transport === "http"
+            ? `<span class="badge badge-mcp-http">${escapeHtml(t("mcpTransportHttp"))}</span>`
+            : `<span class="badge badge-mcp-stdio">${escapeHtml(t("mcpTransportStdio"))}</span>`;
+        const toolsBadge =
+          typeof m.toolsCount === "number"
+            ? `<span class="badge badge-neutral">${escapeHtml(t("mcpToolsCount", { count: m.toolsCount }))}</span>`
+            : "";
+        let actionArea = "";
+        if (m.isMountedInWorkspace) {
+          const statusLbl = m.isEnabledInWorkspace ? t("badgeMounted") : t("badgeProjectDisabled");
+          if (m.isManagedMount) {
+            actionArea = `
+              <span class="badge badge-synced">${escapeHtml(statusLbl)}</span>
+              <button type="button" class="btn btn-xs btn-danger" data-action="unmount-mcp" data-mcp="${escapeHtml(m.serverName)}">${escapeHtml(t("btnUnmount"))}</button>
+            `;
+          } else {
+            actionArea = `
+              <span class="badge badge-synced">${escapeHtml(statusLbl)}</span>
+              <span class="badge badge-neutral">${escapeHtml(t("badgeViaPlugin", { plugin: m.mountedPluginDir }))}</span>
+            `;
+          }
+        } else {
+          actionArea = `<button type="button" class="btn btn-xs btn-primary" data-action="mount-mcp" data-mcp="${escapeHtml(m.serverName)}">${escapeHtml(t("btnEnableToProject"))}</button>`;
+        }
+        const delBtn = `<button type="button" class="btn btn-xs btn-ghost" data-action="remove-mcp-lib" data-mcp="${escapeHtml(m.serverName)}" title="${escapeHtml(t("btnDeleteMcpTitle"))}">${escapeHtml(t("btnDeleteMcp"))}</button>`;
+        const secretsMeta = renderMcpSecretsMetaHtml(m);
+
+        return `
+          <div class="item-card">
+            <div class="item-top">
+              <div class="item-name-group">
+                <span class="item-name">${escapeHtml(m.name)}</span>
+                ${transportBadge}
+                ${toolsBadge}
+              </div>
+              <div class="item-actions">
+                ${actionArea}
+                ${delBtn}
+              </div>
+            </div>
+            <div class="item-desc mcp-endpoint">${escapeHtml(m.endpointPreview || t("noDescription"))}</div>
+            <div class="item-footer">
+              <div class="item-footer-left">
+                ${secretsMeta || `<div class="item-meta"><span>~/.skill-dock/mcp-library/mcp_library.json</span></div>`}
+              </div>
+              <span class="item-token">~${m.tokensEst} tok</span>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+    return;
+  }
+
   if (store.libraryTab === "plugins") {
-    els.skillsSearchBar.hidden = true;
     els.paginationBar.hidden = true;
 
     if (!pluginCatalog.length) {
@@ -1204,7 +1409,14 @@ async function maybeAutoOpenPendingChanges() {
   const summary = store.state?.pendingChangesSummary;
   if (!summary || summary.count <= 0 || summary.dismissed) return;
   if (!summary.fingerprint || summary.fingerprint === store.autoPromptedFingerprint) return;
-  if (els.changesDialog.open || els.auditDialog.open || els.diffDialog.open || els.sponsorDialog.open) return;
+  if (
+    els.changesDialog.open ||
+    els.auditDialog.open ||
+    els.diffDialog.open ||
+    els.sponsorDialog.open ||
+    els.mcpAddDialog?.open ||
+    els.mcpMoveDialog?.open
+  ) return;
   store.autoPromptedFingerprint = summary.fingerprint;
   await openPendingChangesDialog({ pendingSwitchTo: null });
 }
@@ -1242,7 +1454,12 @@ async function executeToggleSwitch(checkboxEl, payload) {
     renderAll();
     const stateLabel = payload.enable ? t("toastStateOn") : t("toastStateOff");
     showToast(
-      res.toggled === "plugin" || res.toggled === "workspace-plugin"
+      payload.kind === "mcp" || res.toggled === "global-mcp"
+        ? t("toastMcpToggled", {
+            state: stateLabel,
+            name: payload.dirName || payload.pluginDir || payload.toggleId,
+          })
+        : res.toggled === "plugin" || res.toggled === "workspace-plugin"
         ? t("toastToggledPlugin", {
             state: stateLabel,
             name: payload.sourceLabel.replace(/^(專案)?外掛:\s*/, "") || payload.pluginDir,
@@ -1300,6 +1517,7 @@ function openAuditDialog(audit) {
       <div class="audit-kpi"><span class="audit-kpi-label">${escapeHtml(t("auditKpiSkills"))}</span><span class="audit-kpi-val">${s.skillsCount}+${s.globalSkillsCount || 0}</span></div>
       <div class="audit-kpi"><span class="audit-kpi-label">${escapeHtml(t("auditKpiRules"))}</span><span class="audit-kpi-val">${s.rulesCount}+${s.globalRulesCount || 0}</span></div>
       <div class="audit-kpi"><span class="audit-kpi-label">${escapeHtml(t("auditKpiAgents"))}</span><span class="audit-kpi-val">${s.agentsCount}+${s.globalAgentsCount || 0}</span></div>
+      <div class="audit-kpi"><span class="audit-kpi-label">${escapeHtml(t("auditKpiMcps"))}</span><span class="audit-kpi-val">${s.mcpsCount || 0}+${s.globalMcpsCount || 0}</span></div>
       <div class="audit-kpi"><span class="audit-kpi-label">${escapeHtml(t("auditKpiTokens"))}</span><span class="audit-kpi-val">~${s.totalTokensEst.toLocaleString()}</span></div>
       <div class="audit-kpi"><span class="audit-kpi-label">${escapeHtml(t("auditKpiFindings"))}</span><span class="audit-kpi-val">${s.findingsCount}</span></div>
     </div>
@@ -1312,8 +1530,8 @@ function openAuditDialog(audit) {
   `;
 
   const totalAssets =
-    s.skillsCount + s.rulesCount + s.agentsCount +
-    (s.globalSkillsCount || 0) + (s.globalRulesCount || 0) + (s.globalAgentsCount || 0);
+    s.skillsCount + s.rulesCount + s.agentsCount + (s.mcpsCount || 0) +
+    (s.globalSkillsCount || 0) + (s.globalRulesCount || 0) + (s.globalAgentsCount || 0) + (s.globalMcpsCount || 0);
   const emptyDisabled = totalAssets === 0 ? "disabled" : "";
   els.auditFooter.innerHTML = `
     <button type="button" class="btn btn-xs" data-audit-action="copy" ${emptyDisabled}>${escapeHtml(t("auditBtnCopy"))}</button>
@@ -1584,6 +1802,10 @@ els.tabAgents.addEventListener("click", () => {
   store.activeTab = "agents";
   renderActiveSection();
 });
+els.tabMcps.addEventListener("click", () => {
+  store.activeTab = "mcps";
+  renderActiveSection();
+});
 
 document.addEventListener("click", (e) => {
   const btn = e.target.closest("[data-scope-filter]");
@@ -1597,9 +1819,110 @@ els.libTabSkills.addEventListener("click", () => {
   renderLibrarySection();
 });
 
+els.libTabMcps.addEventListener("click", () => {
+  store.libraryTab = "mcps";
+  renderLibrarySection();
+});
+
 els.libTabPlugins.addEventListener("click", () => {
   store.libraryTab = "plugins";
   renderLibrarySection();
+});
+
+els.mcpSearchInput?.addEventListener("input", () => {
+  store.mcpLibQuery = els.mcpSearchInput.value;
+  renderLibrarySection();
+});
+
+els.mcpSearchClearBtn?.addEventListener("click", () => {
+  store.mcpLibQuery = "";
+  els.mcpSearchInput.value = "";
+  renderLibrarySection();
+  els.mcpSearchInput.focus();
+});
+
+els.addMcpBtn?.addEventListener("click", () => {
+  els.mcpAddHint.innerHTML = t("mcpAddHint");
+  els.mcpAddTextarea.value = "";
+  els.mcpAddError.textContent = "";
+  els.mcpAddError.hidden = true;
+  els.mcpAddSubmitBtn.disabled = false;
+  els.mcpAddDialog.returnValue = "";
+  els.mcpAddDialog.showModal();
+  els.mcpAddTextarea.focus();
+});
+
+els.mcpAddSubmitBtn?.addEventListener("click", async () => {
+  const jsonText = els.mcpAddTextarea.value.trim();
+  if (!jsonText) {
+    els.mcpAddError.textContent = t("mcpAddEmptyErr");
+    els.mcpAddError.hidden = false;
+    return;
+  }
+  try {
+    els.mcpAddSubmitBtn.disabled = true;
+    els.mcpAddError.hidden = true;
+    const res = await callTool("dock_add_mcp_library", {
+      workspace: store.state?.workspace,
+      jsonText,
+    });
+    store.state = res.state;
+    els.mcpAddDialog.close("added");
+    renderAll();
+    const total = (res.totalAdded || 0) + (res.totalUpdated || 0);
+    showToast(t("toastMcpAdded", { count: total || 1 }));
+  } catch (err) {
+    els.mcpAddError.textContent = err.message;
+    els.mcpAddError.hidden = false;
+  } finally {
+    els.mcpAddSubmitBtn.disabled = false;
+  }
+});
+
+els.mcpAddDialog?.addEventListener("close", () => {
+  els.mcpAddDialog.returnValue = "";
+});
+
+function openMoveGlobalMcpDialog(serverName) {
+  store.pendingMoveMcp = serverName;
+  const wsName = (store.state?.workspace || "").split(/[\\/]/).filter(Boolean).pop() || store.state?.workspace || "";
+  els.mcpMoveBody.innerHTML = t("mcpMoveDialogBody", { name: escapeHtml(serverName) });
+  els.mcpMoveMountLabel.textContent = t("mcpMoveMountCheck", { workspace: wsName });
+  els.mcpMoveMountChk.checked = true;
+  els.mcpMoveConfirmBtn.disabled = false;
+  els.mcpMoveDialog.returnValue = "";
+  els.mcpMoveDialog.showModal();
+}
+
+els.mcpMoveConfirmBtn?.addEventListener("click", async () => {
+  const serverName = store.pendingMoveMcp;
+  if (!serverName) return;
+  const mountInWorkspace = Boolean(els.mcpMoveMountChk.checked);
+  try {
+    els.mcpMoveConfirmBtn.disabled = true;
+    const res = await callTool("dock_move_global_mcp_to_library", {
+      workspace: store.state?.workspace,
+      serverName,
+      mountInWorkspace,
+    });
+    store.state = res.state;
+    store.pendingMoveMcp = null;
+    els.mcpMoveDialog.close("moved");
+    renderAll();
+    showToast(
+      res.mountedInWorkspace
+        ? t("toastMcpMovedAndMounted", { name: serverName })
+        : t("toastMcpMoved", { name: serverName })
+    );
+  } catch (err) {
+    els.mcpMoveConfirmBtn.disabled = false;
+    showToast(err.message, true);
+  }
+});
+
+els.mcpMoveDialog?.addEventListener("close", () => {
+  store.pendingMoveMcp = null;
+  els.mcpMoveDialog.returnValue = "";
 });
 
 els.activeSearchInput.addEventListener("input", () => {
@@ -2076,6 +2399,35 @@ document.addEventListener("click", async (e) => {
       store.state = res.state;
       renderAll();
       showToast(t("toastPluginUnmounted", { name: btn.dataset.plugin }));
+    } else if (action === "mount-mcp") {
+      btn.disabled = true;
+      const res = await callTool("dock_mount_mcp", {
+        workspace: store.state.workspace,
+        serverName: btn.dataset.mcp,
+      });
+      store.state = res.state;
+      renderAll();
+      showToast(t("toastMcpMounted", { name: btn.dataset.mcp }));
+    } else if (action === "unmount-mcp") {
+      btn.disabled = true;
+      const res = await callTool("dock_unmount_mcp", {
+        workspace: store.state.workspace,
+        serverName: btn.dataset.mcp,
+      });
+      store.state = res.state;
+      renderAll();
+      showToast(t("toastMcpUnmounted", { name: btn.dataset.mcp }));
+    } else if (action === "remove-mcp-lib") {
+      btn.disabled = true;
+      const res = await callTool("dock_remove_mcp_library", {
+        workspace: store.state.workspace,
+        serverName: btn.dataset.mcp,
+      });
+      store.state = res.state;
+      renderAll();
+      showToast(t("toastMcpRemoved", { name: btn.dataset.mcp }));
+    } else if (action === "move-global-mcp") {
+      openMoveGlobalMcpDialog(btn.dataset.mcp);
     } else if (action === "diff-skill") {
       const res = await callTool("dock_diff_skill", {
         workspace: store.state.workspace,

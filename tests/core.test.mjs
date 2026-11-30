@@ -903,3 +903,280 @@ test("Batch enable copies multiple selected skills in one call, skips already-ac
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+test("MCP scanning covers workspace/global/plugin sources, masks all secrets strictly, toggles global MCP losslessly, and feeds auditor", () => {
+  const { base, libDir, wsDir, dataDir } = makeTempEnv();
+  try {
+    const geminiRoot = path.join(base, "gemini");
+    const cfgDir = path.join(geminiRoot, "config");
+    const mcpSchemaRoot = path.join(geminiRoot, "antigravity", "mcp");
+    const mcpLibraryPath = path.join(base, "mcp-lib", "mcp_library.json");
+    fs.mkdirSync(cfgDir, { recursive: true });
+
+    // 1. Global standalone MCPs with sensitive env, headers, query param, and CLI token
+    const globalMcpPath = path.join(cfgDir, "mcp_config.json");
+    fs.writeFileSync(
+      globalMcpPath,
+      JSON.stringify(
+        {
+          $schema: "https://example.com/mcp-schema.json",
+          mcpServers: {
+            "cloud-http": {
+              url: "https://mcp.example.com/v1/sse?api_key=QUERY_SECRET_5566",
+              headers: { Authorization: "Bearer BEARER_TOKEN_XYZ123", "X-Org": "acme" },
+            },
+            "local-stdio": {
+              command: "/usr/local/bin/npx",
+              args: ["-y", "@acme/mcp-tools", "--token", "CLI_SECRET_4433"],
+              env: { API_KEY: "TOP_SECRET_KEY_998877", MODE: "prod" },
+            },
+          },
+        },
+        null,
+        2
+      )
+    );
+
+    // Populate schema caches to verify accurate toolsCount calculation
+    const stdioSchemaDir = path.join(mcpSchemaRoot, "local-stdio");
+    fs.mkdirSync(stdioSchemaDir, { recursive: true });
+    for (let i = 0; i < 25; i++) {
+      fs.writeFileSync(path.join(stdioSchemaDir, `tool_${i}.json`), "{}");
+    }
+    const httpSchemaDir = path.join(mcpSchemaRoot, "cloud-http");
+    fs.mkdirSync(httpSchemaDir, { recursive: true });
+    for (let i = 0; i < 18; i++) {
+      fs.writeFileSync(path.join(httpSchemaDir, `http_tool_${i}.json`), "{}");
+    }
+
+    // 2. Global plugins: skill-dock (self-locked) + partner-plug
+    const selfPlugDir = path.join(cfgDir, "plugins", "skill-dock");
+    fs.mkdirSync(selfPlugDir, { recursive: true });
+    fs.writeFileSync(path.join(selfPlugDir, "plugin.json"), JSON.stringify({ name: "skill-dock", displayName: "Skill Dock", version: "1.1.0" }));
+    fs.writeFileSync(path.join(selfPlugDir, "mcp_config.json"), JSON.stringify({ mcpServers: { "skill-dock-server": { command: "node", args: ["server.mjs"] } } }));
+
+    const partnerPlugDir = path.join(cfgDir, "plugins", "partner-plug");
+    fs.mkdirSync(partnerPlugDir, { recursive: true });
+    fs.writeFileSync(path.join(partnerPlugDir, "plugin.json"), JSON.stringify({ name: "partner-plug", displayName: "Partner", version: "1.0.0" }));
+    fs.writeFileSync(path.join(partnerPlugDir, "mcp_config.json"), JSON.stringify({ mcpServers: { "partner-srv": { url: "https://partner.example.com/mcp" } } }));
+
+    // 3. Project plugin declaring a duplicate MCP name ("cloud-http")
+    const wsPlugDir = path.join(wsDir, ".agents", "plugins", "ws-dup-plug");
+    fs.mkdirSync(wsPlugDir, { recursive: true });
+    fs.writeFileSync(path.join(wsPlugDir, "plugin.json"), JSON.stringify({ name: "ws-dup-plug", displayName: "WS Dup", version: "1.0.0" }));
+    fs.writeFileSync(
+      path.join(wsPlugDir, "mcp_config.json"),
+      JSON.stringify({ mcpServers: { "cloud-http": { url: "https://mcp.example.com/v1/sse", headers: { Authorization: "Bearer WS_SECRET_1122" } } } })
+    );
+
+    const mgr = new SkillDockManager({
+      dataDir,
+      initialWorkspace: wsDir,
+      geminiRoot,
+      pluginLibraryDir: path.join(base, "empty-plugs"),
+      libraryRulesDir: path.join(base, "lib-rules"),
+      libraryAgentsDir: path.join(base, "lib-agents"),
+      mcpLibraryPath,
+      mcpSchemaRoot,
+    });
+    mgr.settings.libraries = [{ id: "lib1", name: "Lib 1", path: libDir, enabled: true }];
+    mgr._saveSettings();
+
+    const state = mgr.getFullState({ workspace: wsDir });
+    const audit = mgr.auditWorkspace({ workspace: wsDir });
+
+    // Strict zero-secret-leak assertion across ENTIRE serialized UI state and audit prompt
+    const serialized = JSON.stringify(state) + "\n" + JSON.stringify(audit);
+    for (const secret of ["TOP_SECRET_KEY_998877", "BEARER_TOKEN_XYZ123", "QUERY_SECRET_5566", "CLI_SECRET_4433", "WS_SECRET_1122"]) {
+      assert.ok(!serialized.includes(secret), `Secret ${secret} must never leak into state or audit output`);
+    }
+
+    assert.equal(state.activeMcps.length, 1);
+    assert.equal(state.activeMcps[0].name, "cloud-http");
+    assert.equal(state.globalMcps.length, 4);
+
+    const gStdio = state.globalMcps.find((m) => m.name === "local-stdio");
+    assert.equal(gStdio.transport, "stdio");
+    assert.equal(gStdio.toolsCount, 25);
+    assert.deepEqual(gStdio.envKeys, ["API_KEY", "MODE"]);
+    assert.equal(gStdio.canToggle, true);
+    assert.equal(gStdio.canMoveToLibrary, true);
+
+    const gHttp = state.globalMcps.find((m) => m.name === "cloud-http");
+    assert.equal(gHttp.transport, "http");
+    assert.equal(gHttp.toolsCount, 18);
+    assert.equal(gHttp.endpointPreview, "https://mcp.example.com/v1/sse");
+    assert.deepEqual(gHttp.headerKeys, ["Authorization", "X-Org"]);
+
+    const gSelf = state.globalMcps.find((m) => m.name === "skill-dock-server");
+    assert.equal(gSelf.canToggle, false, "skill-dock self MCP must remain locked");
+
+    // Auditor should detect both workspace-vs-global duplicate MCP and heavy global MCP tool count (25 + 18 = 43 >= 40)
+    assert.ok(audit.findings.some((f) => f.kind === "mcp" && f.severity === "high"), "should flag duplicate MCP");
+    assert.ok(audit.findings.some((f) => f.kind === "mcp" && f.severity === "medium"), "should flag heavy global MCP tools");
+    assert.equal(audit.summary.mcpsCount, 1);
+    assert.equal(audit.summary.globalMcpsCount, 4);
+
+    // Toggle global standalone MCP OFF -> preserved in stash & top-level $schema preserved in live config
+    const offRes = mgr.toggleItem({
+      workspace: wsDir,
+      kind: "mcp",
+      scope: "global",
+      sourceKind: "global-mcp",
+      dirName: "local-stdio",
+      toggleId: "global:mcp:local-stdio",
+      enable: false,
+    });
+    assert.equal(offRes.ok, true);
+    assert.equal(offRes.enabled, false);
+
+    const liveAfterOff = JSON.parse(fs.readFileSync(globalMcpPath, "utf8"));
+    assert.equal(liveAfterOff.$schema, "https://example.com/mcp-schema.json");
+    assert.equal(liveAfterOff.mcpServers["local-stdio"], undefined);
+    assert.ok(liveAfterOff.mcpServers["cloud-http"]);
+
+    const stateOff = mgr.getFullState({ workspace: wsDir });
+    const offEntry = stateOff.globalMcps.find((m) => m.name === "local-stdio");
+    assert.ok(offEntry, "disabled global MCP should still appear in list so user can re-enable it");
+    assert.equal(offEntry.enabled, false);
+
+    // Toggle global standalone MCP back ON -> full original secrets restored losslessly on disk
+    const onRes = mgr.toggleItem({
+      workspace: wsDir,
+      kind: "mcp",
+      scope: "global",
+      sourceKind: "global-mcp",
+      dirName: "local-stdio",
+      toggleId: "global:mcp:local-stdio",
+      enable: true,
+    });
+    assert.equal(onRes.ok, true);
+    assert.equal(onRes.enabled, true);
+
+    const liveAfterOn = JSON.parse(fs.readFileSync(globalMcpPath, "utf8"));
+    assert.equal(liveAfterOn.mcpServers["local-stdio"].env.API_KEY, "TOP_SECRET_KEY_998877");
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("MCP library supports JSON paste import, strict single-project sd-mcp wrapping with WORKSPACE_ROOT binding, global offload, and removal", () => {
+  const { base, libDir, wsDir, dataDir } = makeTempEnv();
+  try {
+    const geminiRoot = path.join(base, "gemini");
+    const cfgDir = path.join(geminiRoot, "config");
+    const mcpLibraryPath = path.join(base, "mcp-lib", "mcp_library.json");
+    fs.mkdirSync(cfgDir, { recursive: true });
+
+    // Prepare a global standalone MCP to test Phase 2 offload
+    const globalMcpPath = path.join(cfgDir, "mcp_config.json");
+    fs.writeFileSync(
+      globalMcpPath,
+      JSON.stringify({
+        mcpServers: {
+          "HeavyGlobal": {
+            command: "npx",
+            args: ["-y", "@example/heavy-mcp"],
+            env: { WORKSPACE_ROOT: "/old/static/path", SECRET_TOKEN: "OFFLOAD_SECRET_7788" },
+          },
+        },
+      })
+    );
+
+    const mgr = new SkillDockManager({
+      dataDir,
+      initialWorkspace: wsDir,
+      geminiRoot,
+      pluginLibraryDir: path.join(base, "empty-plugs"),
+      libraryRulesDir: path.join(base, "lib-rules"),
+      libraryAgentsDir: path.join(base, "lib-agents"),
+      mcpLibraryPath,
+      mcpSchemaRoot: path.join(geminiRoot, "antigravity", "mcp"),
+    });
+    mgr.settings.libraries = [{ id: "lib1", name: "Lib 1", path: libDir, enabled: true }];
+    mgr._saveSettings();
+
+    // 1. Reject invalid JSON & unsafe protocols / traversal names
+    assert.throws(() => mgr.addMcpsToLibrary({ jsonText: "" }));
+    assert.throws(() => mgr.addMcpsToLibrary({ jsonText: "{bad" }));
+    assert.throws(() =>
+      mgr.addMcpsToLibrary({ jsonText: JSON.stringify({ mcpServers: { "../escape": { command: "node" } } }) })
+    );
+    assert.throws(() =>
+      mgr.addMcpsToLibrary({ jsonText: JSON.stringify({ mcpServers: { badproto: { url: "javascript:alert(1)" } } }) })
+    );
+
+    // 2. Import both standard and shorthand JSON
+    const addRes = mgr.addMcpsToLibrary({
+      jsonText: JSON.stringify({
+        mcpServers: {
+          "mem-srv": {
+            command: "npx",
+            args: ["-y", "@modelcontextprotocol/server-memory"],
+            env: { WORKSPACE_ROOT: "/placeholder", MEM_KEY: "LIB_SECRET_1234" },
+          },
+          "remote-docs": {
+            url: "https://docs.example.com/mcp",
+          },
+        },
+      }),
+    });
+    assert.equal(addRes.ok, true);
+    assert.equal(addRes.totalAdded, 2);
+
+    // 3. Mount single MCP into workspace -> compliant plugin wrapper with dynamic WORKSPACE_ROOT
+    const mountRes = mgr.mountMcpInWorkspace({ workspace: wsDir, serverName: "mem-srv" });
+    assert.equal(mountRes.ok, true);
+    assert.equal(mountRes.pluginDir, "sd-mcp-mem-srv");
+
+    const pj = JSON.parse(fs.readFileSync(path.join(mountRes.workspacePath, "plugin.json"), "utf8"));
+    assert.deepEqual(Object.keys(pj).sort(), ["description", "displayName", "name", "version"]);
+    assert.equal(pj.name, "sd-mcp-mem-srv");
+
+    const mountedMcpCfg = JSON.parse(fs.readFileSync(path.join(mountRes.workspacePath, "mcp_config.json"), "utf8"));
+    assert.equal(mountedMcpCfg.mcpServers["mem-srv"].env.WORKSPACE_ROOT, wsDir);
+    assert.equal(mountedMcpCfg.mcpServers["mem-srv"].env.MEM_KEY, "LIB_SECRET_1234");
+
+    const stMounted = mgr.getFullState({ workspace: wsDir });
+    assert.ok(!JSON.stringify(stMounted).includes("LIB_SECRET_1234"), "library secret must not appear in state");
+    const catItem = stMounted.mcpCatalog.find((m) => m.serverName === "mem-srv");
+    assert.equal(catItem.isMountedInWorkspace, true);
+    assert.equal(catItem.isManagedMount, true);
+    assert.equal(stMounted.activeMcps.some((m) => m.name === "mem-srv" && m.isManagedMcp), true);
+
+    // 4. Unmount cleanly
+    const unmountRes = mgr.unmountMcpFromWorkspace({ workspace: wsDir, serverName: "mem-srv" });
+    assert.equal(unmountRes.ok, true);
+    assert.equal(unmountRes.removed, true);
+    assert.equal(fs.existsSync(mountRes.workspacePath), false);
+
+    // 5. Phase 2 Global Offload: move global MCP into library & mount into current workspace
+    const moveRes = mgr.moveGlobalMcpToLibrary({
+      workspace: wsDir,
+      serverName: "HeavyGlobal",
+      mountInWorkspace: true,
+    });
+    assert.equal(moveRes.ok, true);
+    assert.equal(moveRes.mountedInWorkspace, true);
+
+    const globalAfterMove = JSON.parse(fs.readFileSync(globalMcpPath, "utf8"));
+    assert.equal(globalAfterMove.mcpServers["HeavyGlobal"], undefined);
+
+    const libAfterMove = JSON.parse(fs.readFileSync(mcpLibraryPath, "utf8"));
+    assert.equal(libAfterMove.mcpServers["HeavyGlobal"].env.SECRET_TOKEN, "OFFLOAD_SECRET_7788");
+
+    const wrappedMcpPath = path.join(wsDir, ".agents", "plugins", "sd-mcp-heavyglobal", "mcp_config.json");
+    assert.ok(fs.existsSync(wrappedMcpPath));
+    const wrappedCfg = JSON.parse(fs.readFileSync(wrappedMcpPath, "utf8"));
+    assert.equal(wrappedCfg.mcpServers["HeavyGlobal"].env.WORKSPACE_ROOT, wsDir);
+    assert.equal(wrappedCfg.mcpServers["HeavyGlobal"].env.SECRET_TOKEN, "OFFLOAD_SECRET_7788");
+
+    // 6. Remove from MCP library
+    const rmRes = mgr.removeMcpFromLibrary({ serverName: "remote-docs" });
+    assert.equal(rmRes.ok, true);
+    const libFinal = JSON.parse(fs.readFileSync(mcpLibraryPath, "utf8"));
+    assert.equal(libFinal.mcpServers["remote-docs"], undefined);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});

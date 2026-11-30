@@ -95,12 +95,14 @@ if ($McpObj.mcpServers."skill-dock-server") {
 
 # 5. Prepare local master libraries without touching existing user skills
 New-Item -ItemType Directory -Path (Join-Path $LibRoot "library") -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $LibRoot "mcp-library") -Force | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $LibRoot "plugin-library") -Force | Out-Null
 
 Write-Host ""
 Write-Host "Skill Dock installed successfully!" -ForegroundColor Green
 Write-Host "  Plugin path    : $DestDir"
 Write-Host "  Skill library  : $(Join-Path $LibRoot 'library')"
+Write-Host "  MCP library    : $(Join-Path $LibRoot 'mcp-library')"
 Write-Host "  Plugin library : $(Join-Path $LibRoot 'plugin-library')"
 Write-Host ""
 Write-Host "Next steps:"

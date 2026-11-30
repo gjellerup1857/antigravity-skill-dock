@@ -1,8 +1,8 @@
 {
   "name": "skill-dock",
   "displayName": "Skill Dock",
-  "version": "1.0.0",
-  "description": "Cross-platform Antigravity MCP App panel for managing workspace skills, rules, agents, and project-scoped plugins: browse and search your local master library with bilingual Chinese/English BM25 ranking, toggle customizations on demand, diff & sync changes back to master libraries, and run Skill Mixer to deduplicate and consolidate skills.",
+  "version": "1.1.0",
+  "description": "Cross-platform Antigravity MCP App panel for managing workspace skills, rules, agents, MCP servers, and project-scoped plugins: browse and search your local master library with bilingual Chinese/English BM25 ranking, offload heavy global MCP servers into an on-demand MCP library, toggle customizations, diff & sync changes back to master libraries, and run Skill Mixer.",
   "logo": "assets/logo.svg",
   "author": {
     "name": "gjellerup1857",

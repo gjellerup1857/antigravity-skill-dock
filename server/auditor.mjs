@@ -104,9 +104,11 @@ export function auditWorkspaceCustomizations({
   activeSkills = [],
   activeRules = [],
   activeAgents = [],
+  activeMcps = [],
   globalSkills = [],
   globalRules = [],
   globalAgents = [],
+  globalMcps = [],
 }) {
   const findings = [];
   const overlaps = [];
@@ -374,26 +376,86 @@ export function auditWorkspaceCustomizations({
     }
   }
 
+  // 6. MCP Server duplicate & global context-bloat checks (strictly sanitized metadata only)
+  const globalMcpByName = new Map(globalMcps.map((m) => [String(m.name || "").toLowerCase(), m]));
+  for (const m of activeMcps) {
+    const exactGlobal = globalMcpByName.get(String(m.name || "").toLowerCase());
+    if (exactGlobal) {
+      overlaps.push({
+        kind: "workspace-global-mcp",
+        a: `專案 MCP:${m.name}`,
+        b: `全域 MCP(${exactGlobal.sourceLabel}):${exactGlobal.name}`,
+        aPath: m.path || "",
+        bPath: exactGlobal.path || "",
+        similarityPct: 100,
+        sharedTags: ["MCP"],
+        sharedTerms: [m.name],
+      });
+      findings.push({
+        severity: "high",
+        category: "overlap",
+        target: `MCP:${m.name} ↔ 全域 (${exactGlobal.sourceLabel})`,
+        kind: "mcp",
+        path: m.path || "",
+        title: `專案 MCP 與全域 MCP 同名重複`,
+        detail: `專案與全域來源「${exactGlobal.sourceLabel}」同時掛載同名 MCP，建議卸載專案副本，或將全域 MCP 移至總庫降載改為單專案按需掛載。`,
+      });
+    }
+  }
+
+  let globalMcpKnownTools = 0;
+  for (const gm of globalMcps) {
+    if (typeof gm.toolsCount === "number" && gm.toolsCount > 0) {
+      globalMcpKnownTools += gm.toolsCount;
+      if (gm.sourceKind === "global-mcp" && gm.toolsCount >= 20) {
+        findings.push({
+          severity: "medium",
+          category: "token",
+          target: `全域 MCP:${gm.name}`,
+          kind: "mcp",
+          path: gm.path || "",
+          title: `全域常駐 MCP 工具數偏高（${gm.toolsCount} tools，~${gm.tokensEst} tok）`,
+          detail: `此全域 MCP 在每個專案都會常駐；若僅特定專案會用到，建議在 Skill Dock 點「移至總庫」降載，再按需掛載至目標專案。`,
+        });
+      }
+    }
+  }
+  if (globalMcpKnownTools >= 40) {
+    findings.push({
+      severity: "medium",
+      category: "token",
+      target: `全域常駐 MCP (${globalMcps.length} 個)`,
+      kind: "mcp",
+      path: "",
+      title: `全域常駐 MCP 工具總數偏高（共 ${globalMcpKnownTools} tools）`,
+      detail: `過多全域 MCP 工具定義會增加工具選擇雜訊與上下文負擔；建議將非日常必備的全域 MCP 移至 Skill Dock MCP 總庫，僅在需要的專案按需掛載。`,
+    });
+  }
+
   const sevRank = { high: 0, medium: 1, low: 2 };
   findings.sort((a, b) => (sevRank[a.severity] ?? 3) - (sevRank[b.severity] ?? 3));
 
   const workspaceTokens =
     activeSkills.reduce((acc, s) => acc + (s.tokensEst || 0), 0) +
     activeRules.reduce((acc, r) => acc + (r.tokensEst || 0), 0) +
-    activeAgents.reduce((acc, a) => acc + (a.tokensEst || 0), 0);
+    activeAgents.reduce((acc, a) => acc + (a.tokensEst || 0), 0) +
+    activeMcps.reduce((acc, m) => acc + (m.tokensEst || 0), 0);
   const globalTokens =
     globalSkills.reduce((acc, s) => acc + (s.tokensEst || 0), 0) +
     globalRules.reduce((acc, r) => acc + (r.tokensEst || 0), 0) +
-    globalAgents.reduce((acc, a) => acc + (a.tokensEst || 0), 0);
+    globalAgents.reduce((acc, a) => acc + (a.tokensEst || 0), 0) +
+    globalMcps.reduce((acc, m) => acc + (m.tokensEst || 0), 0);
 
   const summary = {
     workspace,
     skillsCount: activeSkills.length,
     rulesCount: activeRules.length,
     agentsCount: activeAgents.length,
+    mcpsCount: activeMcps.length,
     globalSkillsCount: globalSkills.length,
     globalRulesCount: globalRules.length,
     globalAgentsCount: globalAgents.length,
+    globalMcpsCount: globalMcps.length,
     workspaceTokensEst: workspaceTokens,
     globalTokensEst: globalTokens,
     totalTokensEst: workspaceTokens + globalTokens,
@@ -409,9 +471,11 @@ export function auditWorkspaceCustomizations({
     skillMeta,
     activeRules,
     activeAgents,
+    activeMcps,
     globalSkills,
     globalRules,
     globalAgents,
+    globalMcps,
     findings,
     overlaps,
     summary,
@@ -430,15 +494,17 @@ function buildOptimizationPrompt({
   skillMeta,
   activeRules,
   activeAgents,
+  activeMcps = [],
   globalSkills = [],
   globalRules = [],
   globalAgents = [],
+  globalMcps = [],
   findings,
   overlaps,
   summary,
 }) {
   const lines = [
-    `請幫我全面健檢並優化專案 \`${workspace}\` 內實際生效的 **Skills、Rules 與 Agents**（包含專案專屬與全域繼承的對照），找出所有重複、冗餘、矛盾、互相搶觸發或可合併瘦身的地方。`,
+    `請幫我全面健檢並優化專案 \`${workspace}\` 內實際生效的 **Skills、Rules、Agents 與 MCP**（包含專案專屬與全域繼承的對照），找出所有重複、冗餘、矛盾、互相搶觸發或可合併瘦身的地方。`,
     "",
     "### 一、專案專屬掛載（可編輯）",
     `- **專案 Skills (${summary.skillsCount})**：合計 ~${skillMeta.reduce((a, x) => a + x.skill.tokensEst, 0)} frontmatter tokens`,
@@ -472,6 +538,17 @@ function buildOptimizationPrompt({
     lines.push("  - （目前無專案專屬 Agent）");
   }
 
+  lines.push(`- **專案 MCP (${summary.mcpsCount || 0})**：`);
+  if (activeMcps.length) {
+    for (const m of activeMcps) {
+      const tLabel = m.transport === "http" ? "HTTP" : "Stdio";
+      const toolsStr = typeof m.toolsCount === "number" ? `${m.toolsCount} tools，` : "";
+      lines.push(`  - \`${m.name}\`（${tLabel}，${toolsStr}~${m.tokensEst} tok，${m.sourceLabel}）`);
+    }
+  } else {
+    lines.push("  - （目前無專案專屬 MCP）");
+  }
+
   lines.push(
     "",
     `### 二、同時繼承的全域掛載（🔒 唯讀，僅作重疊與外掛精簡對照，請勿直接修改原檔）`,
@@ -496,6 +573,14 @@ function buildOptimizationPrompt({
   }
   if (globalAgents.length) {
     lines.push(`- **全域 Agents (${globalAgents.length})**：${globalAgents.map((a) => `\`${a.name}\` (${a.sourceLabel})`).join("、")}`);
+  }
+  if (globalMcps.length) {
+    lines.push(`- **全域 MCP (${globalMcps.length})**：合計 ~${globalMcps.reduce((a, m) => a + (m.tokensEst || 0), 0)} tok`);
+    for (const m of globalMcps) {
+      const tLabel = m.transport === "http" ? "HTTP" : "Stdio";
+      const toolsStr = typeof m.toolsCount === "number" ? `${m.toolsCount} tools，` : "";
+      lines.push(`  - \`${m.name}\`（${tLabel}，${toolsStr}~${m.tokensEst} tok，${m.sourceLabel}）`);
+    }
   }
 
   lines.push("", "### 三、本地靜態預檢發現（供優先深挖）");

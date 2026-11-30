@@ -113,7 +113,7 @@ async function main() {
   const manager = new SkillDockManager({ dataDir });
 
   const server = new McpServer(
-    { name: "skill-dock", version: "1.0.0" },
+    { name: "skill-dock", version: "1.1.0" },
     { capabilities: { resources: {}, tools: {} } }
   );
 
@@ -206,6 +206,7 @@ async function main() {
           `Skill Dock opened for ${state.workspace} (source: ${state.workspaceDetectionSource}): ` +
           `${s.activeSkillsCount} active workspace skill(s) (~${s.workspaceSkillsTokensEst} tokens), ` +
           `${s.activeRulesCount} rule file(s) (~${s.workspaceRulesTokensEst} tokens), ` +
+          `${s.activeMcpsCount || 0} workspace MCP(s), ${s.globalMcpsCount || 0} global MCP(s), ` +
           `${s.unsyncedSkillsCount} unsynced change(s), ${s.libraryTotalSkills} total skills in master libraries.`;
         return okResult(summaryText, { state, catalog: initialCatalog });
       } catch (err) {
@@ -614,10 +615,10 @@ async function main() {
     server,
     "dock_toggle_item",
     {
-      description: "Toggle a workspace skill/rule/agent, global personal item, or global plugin bundle on or off.",
+      description: "Toggle a workspace skill/rule/agent/mcp, global personal item, global standalone MCP, or global plugin bundle on or off.",
       inputSchema: {
         workspace: z.string().optional(),
-        kind: z.enum(["skill", "rule", "agent"]),
+        kind: z.enum(["skill", "rule", "agent", "mcp"]),
         scope: z.enum(["workspace", "global", "builtin"]),
         sourceKind: z.string().optional(),
         itemPath: z.string().optional(),
@@ -737,6 +738,126 @@ async function main() {
         const result = manager.unmountPluginFromWorkspace({ workspace: ws, pluginDir: args.pluginDir });
         const state = manager.getFullState({ workspace: ws, forceRefresh: true });
         return okResult("unmounted", { ...result, state });
+      } catch (err) {
+        return errResult(err);
+      }
+    }
+  );
+
+  registerAppTool(
+    server,
+    "dock_add_mcp_library",
+    {
+      description: "Parse and save one or more MCP server configs (from pasted JSON) into ~/.skill-dock/mcp-library/mcp_library.json.",
+      inputSchema: {
+        workspace: z.string().optional(),
+        jsonText: z.string().min(2),
+      },
+      _meta: APP_ONLY,
+    },
+    async (args) => {
+      try {
+        const ws = args.workspace || manager.activeWorkspace;
+        const result = manager.addMcpsToLibrary({ jsonText: args.jsonText });
+        const state = manager.getFullState({ workspace: ws, forceRefresh: true });
+        return okResult("mcp_added", { ...result, state });
+      } catch (err) {
+        return errResult(err);
+      }
+    }
+  );
+
+  registerAppTool(
+    server,
+    "dock_remove_mcp_library",
+    {
+      description: "Delete an MCP server entry from ~/.skill-dock/mcp-library/mcp_library.json.",
+      inputSchema: {
+        workspace: z.string().optional(),
+        serverName: z.string().min(1),
+      },
+      _meta: APP_ONLY,
+    },
+    async (args) => {
+      try {
+        const ws = args.workspace || manager.activeWorkspace;
+        const result = manager.removeMcpFromLibrary({ serverName: args.serverName });
+        const state = manager.getFullState({ workspace: ws, forceRefresh: true });
+        return okResult("mcp_removed", { ...result, state });
+      } catch (err) {
+        return errResult(err);
+      }
+    }
+  );
+
+  registerAppTool(
+    server,
+    "dock_mount_mcp",
+    {
+      description: "Mount a single MCP server from the MCP library strictly into the current workspace as .agents/plugins/sd-mcp-<slug>/.",
+      inputSchema: {
+        workspace: z.string().optional(),
+        serverName: z.string().min(1),
+      },
+      _meta: APP_ONLY,
+    },
+    async (args) => {
+      try {
+        const ws = args.workspace || manager.activeWorkspace;
+        const result = manager.mountMcpInWorkspace({ workspace: ws, serverName: args.serverName });
+        const state = manager.getFullState({ workspace: ws, forceRefresh: true });
+        return okResult("mcp_mounted", { ...result, state });
+      } catch (err) {
+        return errResult(err);
+      }
+    }
+  );
+
+  registerAppTool(
+    server,
+    "dock_unmount_mcp",
+    {
+      description: "Remove a Skill-Dock-managed project MCP wrapper (.agents/plugins/sd-mcp-<slug>/) from the current workspace.",
+      inputSchema: {
+        workspace: z.string().optional(),
+        serverName: z.string().min(1),
+      },
+      _meta: APP_ONLY,
+    },
+    async (args) => {
+      try {
+        const ws = args.workspace || manager.activeWorkspace;
+        const result = manager.unmountMcpFromWorkspace({ workspace: ws, serverName: args.serverName });
+        const state = manager.getFullState({ workspace: ws, forceRefresh: true });
+        return okResult("mcp_unmounted", { ...result, state });
+      } catch (err) {
+        return errResult(err);
+      }
+    }
+  );
+
+  registerAppTool(
+    server,
+    "dock_move_global_mcp_to_library",
+    {
+      description: "Move a global standalone MCP server into the MCP library to free global context budget, optionally mounting it into the current workspace.",
+      inputSchema: {
+        workspace: z.string().optional(),
+        serverName: z.string().min(1),
+        mountInWorkspace: z.boolean().optional(),
+      },
+      _meta: APP_ONLY,
+    },
+    async (args) => {
+      try {
+        const ws = args.workspace || manager.activeWorkspace;
+        const result = manager.moveGlobalMcpToLibrary({
+          workspace: ws,
+          serverName: args.serverName,
+          mountInWorkspace: Boolean(args.mountInWorkspace),
+        });
+        const state = manager.getFullState({ workspace: ws, forceRefresh: true });
+        return okResult("mcp_moved", { ...result, state });
       } catch (err) {
         return errResult(err);
       }

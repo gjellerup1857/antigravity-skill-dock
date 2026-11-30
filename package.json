@@ -1,7 +1,7 @@
 {
   "name": "skill-dock",
-  "version": "1.0.0",
-  "description": "Cross-platform Antigravity MCP App panel for on-demand skill, rule, agent, and project-scoped plugin management with bilingual BM25 search and Skill Mixer.",
+  "version": "1.1.0",
+  "description": "Cross-platform Antigravity MCP App panel for on-demand skill, rule, agent, MCP server, and project-scoped plugin management with bilingual BM25 search and Skill Mixer.",
   "type": "module",
   "license": "MIT",
   "author": {

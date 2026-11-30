@@ -127,6 +127,196 @@ export function estimateTokens(text) {
   return Math.max(1, Math.ceil(Buffer.byteLength(String(text), "utf8") / 3.025));
 }
 
+export const MCP_MANAGED_PREFIX = "sd-mcp-";
+const SENSITIVE_ARG_FLAG_RE = /^(-{1,2}(api[-_]?key|token|secret|password|passwd|pwd|auth|bearer|header|cookie|key|cred|client[-_]?secret)|-H|-k|-p)$/i;
+const SENSITIVE_VALUE_RE = /(api[-_]?key|token|secret|password|passwd|bearer|authorization|cookie|cred|sk-[a-z0-9]|ghp_|gho_|ghu_|github_pat_|xox[baprs]-|AIza[0-9A-Za-z_-]{10})/i;
+
+export function toManagedMcpPluginDir(serverName) {
+  const safe = assertSafeSkillName(serverName);
+  const slug = safe
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/-{2,}/g, "-")
+    .replace(/^-+|-+$/g, "");
+  const dir = `${MCP_MANAGED_PREFIX}${slug || "server"}`;
+  return assertSafeSkillName(dir);
+}
+
+function sanitizeHttpEndpoint(rawUrl) {
+  const s = String(rawUrl || "").trim();
+  if (!s) return "";
+  try {
+    const u = new URL(s);
+    const cleanPath = u.pathname && u.pathname !== "/" ? u.pathname : "";
+    return sanitizeMetadata(`${u.origin}${cleanPath}`, 140);
+  } catch {
+    const stripped = s.replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^/@]+@/, "https://").split(/[?#]/)[0];
+    return sanitizeMetadata(stripped, 140);
+  }
+}
+
+function sanitizeStdioPreview(command, args) {
+  const cmdBase = path.basename(String(command || "").trim());
+  if (!cmdBase) return "";
+  const list = Array.isArray(args) ? args : [];
+  const safeArgs = [];
+  let redactNext = false;
+  for (const rawArg of list) {
+    if (safeArgs.length >= 2) break;
+    const a = String(rawArg ?? "").trim();
+    if (!a) continue;
+    if (redactNext) {
+      safeArgs.push("***");
+      redactNext = false;
+      continue;
+    }
+    if (SENSITIVE_ARG_FLAG_RE.test(a)) {
+      safeArgs.push(a);
+      redactNext = true;
+      continue;
+    }
+    const eqIdx = a.indexOf("=");
+    if (eqIdx > 0) {
+      const k = a.slice(0, eqIdx);
+      const v = a.slice(eqIdx + 1);
+      if (SENSITIVE_ARG_FLAG_RE.test(k) || SENSITIVE_VALUE_RE.test(k) || SENSITIVE_VALUE_RE.test(v)) {
+        safeArgs.push(`${k}=***`);
+        continue;
+      }
+    }
+    if (SENSITIVE_VALUE_RE.test(a)) {
+      safeArgs.push("***");
+      continue;
+    }
+    // Avoid leaking full local home directory paths in preview while preserving package names like @scope/pkg
+    if ((a.startsWith("/") || /^[A-Za-z]:\\/.test(a)) && a.length > 28) {
+      safeArgs.push(`…/${path.basename(a)}`);
+    } else {
+      safeArgs.push(a);
+    }
+  }
+  return sanitizeMetadata([cmdBase, ...safeArgs].join(" "), 140);
+}
+
+function countMcpSchemaTools(candidates = []) {
+  for (const dir of candidates) {
+    if (!dir || !fs.existsSync(dir)) continue;
+    try {
+      const st = fs.statSync(dir);
+      if (!st.isDirectory()) continue;
+      const count = fs
+        .readdirSync(dir, { withFileTypes: true })
+        .filter((ent) => ent.isFile() && ent.name.endsWith(".json") && !ent.name.startsWith(".")).length;
+      return count;
+    } catch {
+      // ignore unreadable schema cache
+    }
+  }
+  return null;
+}
+
+/**
+ * Produce a strictly secret-free summary of an MCP server configuration.
+ * NEVER returns values of `env`, `headers`, URL query strings/credentials, or sensitive CLI arguments.
+ */
+export function summarizeMcpServerConfig(serverName, cfg, { schemaDirCandidates = [] } = {}) {
+  const safeCfg = cfg && typeof cfg === "object" ? cfg : {};
+  const rawUrl = safeCfg.url || safeCfg.serverUrl || "";
+  const transport = rawUrl ? "http" : "stdio";
+  const endpointPreview =
+    transport === "http"
+      ? sanitizeHttpEndpoint(rawUrl)
+      : sanitizeStdioPreview(safeCfg.command, safeCfg.args);
+  const envKeys =
+    safeCfg.env && typeof safeCfg.env === "object" && !Array.isArray(safeCfg.env)
+      ? Object.keys(safeCfg.env).sort()
+      : [];
+  const headerKeys =
+    safeCfg.headers && typeof safeCfg.headers === "object" && !Array.isArray(safeCfg.headers)
+      ? Object.keys(safeCfg.headers).sort()
+      : [];
+  const toolsCount = countMcpSchemaTools(schemaDirCandidates);
+  const tokensEst = toolsCount !== null ? 10 + toolsCount * 7 : 24;
+  return {
+    name: sanitizeMetadata(serverName, 128),
+    transport,
+    endpointPreview,
+    envKeys,
+    headerKeys,
+    toolsCount,
+    tokensEst,
+  };
+}
+
+function validateMcpServerEntry(name, cfg) {
+  const safeName = assertSafeSkillName(name);
+  if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) {
+    throw new Error(`Invalid MCP config for "${safeName}": expected an object.`);
+  }
+  const hasCmd = typeof cfg.command === "string" && cfg.command.trim().length > 0;
+  const rawUrl = typeof cfg.url === "string" ? cfg.url.trim() : typeof cfg.serverUrl === "string" ? cfg.serverUrl.trim() : "";
+  const hasUrl = rawUrl.length > 0;
+  if (!hasCmd && !hasUrl) {
+    throw new Error(`Invalid MCP config for "${safeName}": must define "command" (Stdio) or "url" (HTTP).`);
+  }
+  if (hasUrl) {
+    let parsed;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      throw new Error(`Invalid MCP URL for "${safeName}".`);
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw new Error(`Unsupported MCP URL protocol for "${safeName}": only http/https allowed.`);
+    }
+  }
+  if (cfg.args !== undefined && (!Array.isArray(cfg.args) || !cfg.args.every((x) => typeof x === "string"))) {
+    throw new Error(`Invalid MCP config for "${safeName}": "args" must be a string array.`);
+  }
+  if (cfg.env !== undefined && (!cfg.env || typeof cfg.env !== "object" || Array.isArray(cfg.env))) {
+    throw new Error(`Invalid MCP config for "${safeName}": "env" must be an object.`);
+  }
+  if (cfg.headers !== undefined && (!cfg.headers || typeof cfg.headers !== "object" || Array.isArray(cfg.headers))) {
+    throw new Error(`Invalid MCP config for "${safeName}": "headers" must be an object.`);
+  }
+  return safeName;
+}
+
+export function parseMcpImportJson(jsonText) {
+  const raw = String(jsonText || "").trim();
+  if (!raw) throw new Error("JSON content is empty.");
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    throw new Error(`Invalid JSON syntax: ${err.message}`);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error('JSON must be an object like { "mcpServers": { "my-mcp": { "command": "npx", ... } } }.');
+  }
+
+  let map = null;
+  if (parsed.mcpServers && typeof parsed.mcpServers === "object" && !Array.isArray(parsed.mcpServers)) {
+    map = parsed.mcpServers;
+  } else if (!("command" in parsed) && !("url" in parsed) && !("serverUrl" in parsed)) {
+    // Support shorthand paste: { "my-mcp": { "command": ... } }
+    map = parsed;
+  } else {
+    throw new Error('Please wrap the server with a name key, e.g. { "mcpServers": { "my-mcp": { ... } } }.');
+  }
+
+  const entries = Object.entries(map);
+  if (!entries.length) {
+    throw new Error("No MCP servers found in JSON.");
+  }
+  const normalized = {};
+  for (const [name, cfg] of entries) {
+    const safeName = validateMcpServerEntry(name, cfg);
+    normalized[safeName] = JSON.parse(JSON.stringify(cfg));
+  }
+  return normalized;
+}
+
 export function parseSkillFrontmatter(skillMdPath) {
   let raw = "";
   try {
@@ -469,6 +659,8 @@ export class SkillDockManager {
     libraryRulesDir = null,
     libraryAgentsDir = null,
     pluginLibraryDir = null,
+    mcpLibraryPath = null,
+    mcpSchemaRoot = null,
   } = {}) {
     this.dataDir = dataDir ? expandUserPath(dataDir) : path.join(os.homedir(), ".skill-dock");
     this.geminiRoot = geminiRoot ? expandUserPath(geminiRoot) : path.join(os.homedir(), ".gemini");
@@ -483,7 +675,14 @@ export class SkillDockManager {
     this.pluginLibraryDir = pluginLibraryDir
       ? expandUserPath(pluginLibraryDir)
       : path.join(os.homedir(), ".skill-dock", "plugin-library");
+    this.mcpLibraryPath = mcpLibraryPath
+      ? expandUserPath(mcpLibraryPath)
+      : path.join(os.homedir(), ".skill-dock", "mcp-library", "mcp_library.json");
+    this.mcpSchemaRoot = mcpSchemaRoot
+      ? expandUserPath(mcpSchemaRoot)
+      : path.join(this.geminiRoot, "antigravity", "mcp");
     this.disabledGlobalDir = path.join(this.dataDir, "disabled-global");
+    this.disabledGlobalMcpPath = path.join(this.disabledGlobalDir, "mcp_disabled.json");
     this.baselinesPath = path.join(this.dataDir, "session-baselines.json");
     this.settingsPath = path.join(this.dataDir, "settings.json");
     this.hookWorkspacePath = path.join(this.dataDir, "active-workspace.json");
@@ -494,6 +693,25 @@ export class SkillDockManager {
     this.workspaceDetectionSource = initialWorkspace ? "explicit" : "default";
     this._libraryCache = null;
     this._libraryCacheAt = 0;
+  }
+
+  _readJsonObject(filePath, fallback = {}) {
+    try {
+      if (fs.existsSync(filePath)) {
+        const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore corrupted or unreadable json
+    }
+    return JSON.parse(JSON.stringify(fallback));
+  }
+
+  _writeJsonAtomic(filePath, obj) {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    fs.writeFileSync(tmp, JSON.stringify(obj, null, 2) + "\n", "utf8");
+    fs.renameSync(tmp, filePath);
   }
 
   readHookActiveWorkspace() {
@@ -1379,11 +1597,13 @@ export class SkillDockManager {
     const builtinSkills = [];
     const globalRules = [];
     const globalAgents = [];
+    const globalMcps = [];
 
     const seenSkillReal = new Set();
     const seenSkillName = new Set();
     const seenRuleReal = new Set();
     const seenAgentName = new Set();
+    const seenGlobalStandaloneMcp = new Set();
 
     const addGlobalSkill = (
       skillDir,
@@ -1661,6 +1881,23 @@ export class SkillDockManager {
           const psDir = path.join(pDir, "skills");
           const prDir = path.join(pDir, "rules");
           const paDir = path.join(pDir, "agents");
+          let pluginMcpPath = "";
+          let pluginMcpServersObj = {};
+          for (const mf of ["mcp_config.json", ".mcp.json", "mcp.json"]) {
+            const mp = path.join(pDir, mf);
+            if (fs.existsSync(mp)) {
+              try {
+                const parsed = JSON.parse(fs.readFileSync(mp, "utf8"));
+                if (parsed?.mcpServers && typeof parsed.mcpServers === "object" && Object.keys(parsed.mcpServers).length) {
+                  pluginMcpPath = mp;
+                  pluginMcpServersObj = parsed.mcpServers;
+                  break;
+                }
+              } catch {
+                // ignore malformed mcp json
+              }
+            }
+          }
           try {
             if (fs.existsSync(psDir)) {
               bundleCount += fs
@@ -1677,6 +1914,7 @@ export class SkillDockManager {
                 .readdirSync(paDir, { withFileTypes: true })
                 .filter((x) => x.isFile() && x.name.endsWith(".md")).length;
             }
+            bundleCount += Object.keys(pluginMcpServersObj).length;
           } catch {
             bundleCount = 1;
           }
@@ -1715,6 +1953,30 @@ export class SkillDockManager {
                 });
               }
             }
+          }
+          for (const [srvName, srvCfg] of Object.entries(pluginMcpServersObj).sort(([a], [b]) => a.localeCompare(b))) {
+            const summary = summarizeMcpServerConfig(srvName, srvCfg, {
+              schemaDirCandidates: [
+                path.join(this.mcpSchemaRoot, `${ent.name}_${srvName}`),
+                path.join(this.mcpSchemaRoot, srvName),
+              ],
+            });
+            globalMcps.push({
+              ...summary,
+              serverName: srvName,
+              path: pluginMcpPath,
+              scope: "global",
+              readOnly: false,
+              enabled: isEnabled,
+              canToggle: ent.name !== "skill-dock",
+              canMoveToLibrary: false,
+              toggleId: `plugin:${ent.name}`,
+              sourceKind: "plugin-mcp",
+              sourceLabel: `外掛: ${pLabel}`,
+              pluginDir: ent.name,
+              pluginDisplayName: pLabel,
+              pluginItemCount,
+            });
           }
         };
 
@@ -1776,6 +2038,67 @@ export class SkillDockManager {
       }
     }
 
+    // 4c. Global standalone MCP servers (~/.gemini/config/mcp_config.json + temporarily disabled stash)
+    const globalMcpPath = path.join(cfgDir, "mcp_config.json");
+    if (fs.existsSync(globalMcpPath)) {
+      const parsedGlobalMcp = this._readJsonObject(globalMcpPath, { mcpServers: {} });
+      const serversObj =
+        parsedGlobalMcp?.mcpServers && typeof parsedGlobalMcp.mcpServers === "object"
+          ? parsedGlobalMcp.mcpServers
+          : {};
+      for (const [srvName, srvCfg] of Object.entries(serversObj).sort(([a], [b]) => a.localeCompare(b))) {
+        seenGlobalStandaloneMcp.add(srvName);
+        const summary = summarizeMcpServerConfig(srvName, srvCfg, {
+          schemaDirCandidates: [path.join(this.mcpSchemaRoot, srvName)],
+        });
+        globalMcps.push({
+          ...summary,
+          serverName: srvName,
+          path: globalMcpPath,
+          scope: "global",
+          readOnly: false,
+          enabled: true,
+          canToggle: true,
+          canMoveToLibrary: true,
+          toggleId: `global:mcp:${srvName}`,
+          sourceKind: "global-mcp",
+          sourceLabel: "全域 mcp_config",
+          pluginDir: "",
+          pluginDisplayName: "",
+          pluginItemCount: 1,
+        });
+      }
+    }
+    if (fs.existsSync(this.disabledGlobalMcpPath)) {
+      const disabledMcpObj = this._readJsonObject(this.disabledGlobalMcpPath, { mcpServers: {} });
+      const serversObj =
+        disabledMcpObj?.mcpServers && typeof disabledMcpObj.mcpServers === "object"
+          ? disabledMcpObj.mcpServers
+          : {};
+      for (const [srvName, srvCfg] of Object.entries(serversObj).sort(([a], [b]) => a.localeCompare(b))) {
+        if (seenGlobalStandaloneMcp.has(srvName)) continue;
+        const summary = summarizeMcpServerConfig(srvName, srvCfg, {
+          schemaDirCandidates: [path.join(this.mcpSchemaRoot, srvName)],
+        });
+        globalMcps.push({
+          ...summary,
+          serverName: srvName,
+          path: this.disabledGlobalMcpPath,
+          scope: "global",
+          readOnly: false,
+          enabled: false,
+          canToggle: true,
+          canMoveToLibrary: true,
+          toggleId: `global:mcp:${srvName}`,
+          sourceKind: "global-mcp",
+          sourceLabel: "全域 mcp_config",
+          pluginDir: "",
+          pluginDisplayName: "",
+          pluginItemCount: 1,
+        });
+      }
+    }
+
     // 5. Builtin Antigravity Skills (exempt from 20K budget)
     scanFlatSkillDir(path.join(gRoot, "antigravity", "builtin", "skills"), {
       sourceKind: "builtin",
@@ -1787,6 +2110,7 @@ export class SkillDockManager {
     globalSkills.sort((a, b) => Number(b.enabled) - Number(a.enabled) || a.name.localeCompare(b.name));
     globalRules.sort((a, b) => Number(b.enabled) - Number(a.enabled) || a.name.localeCompare(b.name));
     globalAgents.sort((a, b) => Number(b.enabled) - Number(a.enabled) || a.name.localeCompare(b.name));
+    globalMcps.sort((a, b) => Number(b.enabled) - Number(a.enabled) || a.name.localeCompare(b.name));
     builtinSkills.sort((a, b) => a.name.localeCompare(b.name));
 
     return {
@@ -1794,6 +2118,7 @@ export class SkillDockManager {
       builtinSkills,
       globalRules,
       globalAgents,
+      globalMcps,
     };
   }
 
@@ -1854,15 +2179,18 @@ export class SkillDockManager {
       ...this.scanWorkspaceAgents(ws).filter((x) => x.enabled !== false),
       ...wsPlugins.flatMap((p) => p.agents),
     ];
+    const activeMcps = wsPlugins.flatMap((p) => p.mcps || []);
     const globalEff = this.scanGlobalEffectiveCustomizations();
     return auditWorkspaceCustomizations({
       workspace: ws,
       activeSkills,
       activeRules,
       activeAgents,
+      activeMcps,
       globalSkills: globalEff.globalSkills.filter((x) => x.enabled !== false),
       globalRules: globalEff.globalRules.filter((x) => x.enabled !== false),
       globalAgents: globalEff.globalAgents.filter((x) => x.enabled !== false),
+      globalMcps: (globalEff.globalMcps || []).filter((x) => x.enabled !== false),
     });
   }
 
@@ -2483,8 +2811,54 @@ export class SkillDockManager {
       }
     }
 
+    // 0b. Global standalone MCP toggle (~/.gemini/config/mcp_config.json <-> disabled-global/mcp_disabled.json)
+    if (sourceKind === "global-mcp" || String(toggleId).startsWith("global:mcp:")) {
+      const serverName = assertSafeSkillName(dirName || String(toggleId).replace(/^global:mcp:/, ""));
+      const globalMcpPath = path.join(this.geminiRoot, "config", "mcp_config.json");
+      const globalDoc = this._readJsonObject(globalMcpPath, { mcpServers: {} });
+      if (!globalDoc.mcpServers || typeof globalDoc.mcpServers !== "object" || Array.isArray(globalDoc.mcpServers)) {
+        globalDoc.mcpServers = {};
+      }
+      const disabledDoc = this._readJsonObject(this.disabledGlobalMcpPath, { mcpServers: {} });
+      if (!disabledDoc.mcpServers || typeof disabledDoc.mcpServers !== "object" || Array.isArray(disabledDoc.mcpServers)) {
+        disabledDoc.mcpServers = {};
+      }
+
+      if (!wantEnable) {
+        if (!Object.prototype.hasOwnProperty.call(globalDoc.mcpServers, serverName)) {
+          throw new Error(`找不到要停用的全域 MCP：${serverName}`);
+        }
+        const cfgCopy = JSON.parse(JSON.stringify(globalDoc.mcpServers[serverName]));
+        // Save backup first before removing from live config so secrets/config are never lost on crash
+        disabledDoc.mcpServers[serverName] = cfgCopy;
+        this._writeJsonAtomic(this.disabledGlobalMcpPath, disabledDoc);
+        delete globalDoc.mcpServers[serverName];
+        this._writeJsonAtomic(globalMcpPath, globalDoc);
+        return { ok: true, toggled: "global-mcp", serverName, enabled: false };
+      } else {
+        if (!Object.prototype.hasOwnProperty.call(disabledDoc.mcpServers, serverName)) {
+          throw new Error(`找不到已停用的全域 MCP 備份：${serverName}`);
+        }
+        if (Object.prototype.hasOwnProperty.call(globalDoc.mcpServers, serverName)) {
+          throw new Error(`全域 mcp_config.json 已存在同名 MCP：${serverName}`);
+        }
+        const cfgCopy = JSON.parse(JSON.stringify(disabledDoc.mcpServers[serverName]));
+        globalDoc.mcpServers[serverName] = cfgCopy;
+        this._writeJsonAtomic(globalMcpPath, globalDoc);
+        delete disabledDoc.mcpServers[serverName];
+        this._writeJsonAtomic(this.disabledGlobalMcpPath, disabledDoc);
+        return { ok: true, toggled: "global-mcp", serverName, enabled: true };
+      }
+    }
+
     // 1. Global Plugin bundle toggle via official `agy plugin enable/disable`
-    if (sourceKind === "plugin" || sourceKind === "plugin-rule" || sourceKind === "plugin-agent" || String(toggleId).startsWith("plugin:")) {
+    if (
+      sourceKind === "plugin" ||
+      sourceKind === "plugin-rule" ||
+      sourceKind === "plugin-agent" ||
+      sourceKind === "plugin-mcp" ||
+      String(toggleId).startsWith("plugin:")
+    ) {
       const targetPlugin = pluginDir || String(toggleId).replace(/^plugin:/, "");
       this._runPluginToggle(targetPlugin, wantEnable);
       const list = new Set(this.settings.recentlyDisabledPlugins || []);
@@ -2912,6 +3286,8 @@ export class SkillDockManager {
 
     // Check MCP servers declared by plugin
     let mcpServers = [];
+    let mcpConfigPath = "";
+    let mcpServersObj = {};
     for (const mf of ["mcp_config.json", ".mcp.json", "mcp.json"]) {
       const mp = path.join(pDir, mf);
       if (fs.existsSync(mp)) {
@@ -2920,6 +3296,8 @@ export class SkillDockManager {
           const keys = Object.keys(parsed?.mcpServers || {});
           if (keys.length) {
             mcpServers = keys;
+            mcpConfigPath = mp;
+            mcpServersObj = parsed.mcpServers;
             break;
           }
         } catch {
@@ -2931,6 +3309,31 @@ export class SkillDockManager {
     const skills = [];
     const rules = [];
     const agents = [];
+    const mcps = [];
+    const isManagedMcpPlugin = dirName.startsWith(MCP_MANAGED_PREFIX);
+    for (const [srvName, srvCfg] of Object.entries(mcpServersObj).sort(([a], [b]) => a.localeCompare(b))) {
+      const summary = summarizeMcpServerConfig(srvName, srvCfg, {
+        schemaDirCandidates: [
+          path.join(this.mcpSchemaRoot, `${dirName}_${srvName}`),
+          path.join(this.mcpSchemaRoot, srvName),
+        ],
+      });
+      mcps.push({
+        ...summary,
+        serverName: srvName,
+        path: mcpConfigPath,
+        scope,
+        enabled,
+        canToggle: true,
+        canMoveToLibrary: false,
+        isManagedMcp: isManagedMcpPlugin,
+        sourceKind: "workspace-plugin",
+        sourceLabel: isManagedMcpPlugin ? "專案 MCP" : `專案外掛: ${displayName}`,
+        pluginDir: dirName,
+        pluginDisplayName: displayName,
+        toggleId: `ws:plugin:${dirName}`,
+      });
+    }
 
     const psDir = path.join(pDir, "skills");
     if (fs.existsSync(psDir)) {
@@ -3043,15 +3446,17 @@ export class SkillDockManager {
       }
     }
 
-    const totalItems = Math.max(1, skills.length + rules.length + agents.length);
+    const totalItems = Math.max(1, skills.length + rules.length + agents.length + mcps.length);
     for (const s of skills) s.pluginItemCount = totalItems;
     for (const r of rules) r.pluginItemCount = totalItems;
     for (const a of agents) a.pluginItemCount = totalItems;
+    for (const m of mcps) m.pluginItemCount = totalItems;
 
     const tokensEst =
       skills.reduce((acc, s) => acc + s.tokensEst, 0) +
       rules.reduce((acc, r) => acc + r.tokensEst, 0) +
-      agents.reduce((acc, a) => acc + a.tokensEst, 0);
+      agents.reduce((acc, a) => acc + a.tokensEst, 0) +
+      mcps.reduce((acc, m) => acc + m.tokensEst, 0);
 
     return {
       dirName,
@@ -3063,14 +3468,17 @@ export class SkillDockManager {
       skillsCount: skills.length,
       rulesCount: rules.length,
       agentsCount: agents.length,
+      mcpsCount: mcps.length,
       totalItems,
       hasMcp: mcpServers.length > 0,
+      isManagedMcp: isManagedMcpPlugin,
       mcpServers,
       skillsPreview: skills.slice(0, 5).map((s) => s.name),
       tokensEst,
       skills,
       rules,
       agents,
+      mcps,
     };
   }
 
@@ -3241,6 +3649,241 @@ export class SkillDockManager {
     return { ok: true, removed, pluginDir: safeName };
   }
 
+  /**
+   * Scan the user's MCP library (~/.skill-dock/mcp-library/mcp_library.json) and return strictly sanitized summaries.
+   */
+  scanMcpLibrary(wsPlugins = null) {
+    const doc = this._readJsonObject(this.mcpLibraryPath, { mcpServers: {} });
+    const serversObj =
+      doc?.mcpServers && typeof doc.mcpServers === "object" && !Array.isArray(doc.mcpServers)
+        ? doc.mcpServers
+        : {};
+    const plugins = Array.isArray(wsPlugins) ? wsPlugins : this.scanWorkspacePlugins(this.activeWorkspace);
+    const out = [];
+    for (const [srvName, srvCfg] of Object.entries(serversObj).sort(([a], [b]) => a.localeCompare(b))) {
+      let managedDir = "";
+      try {
+        managedDir = toManagedMcpPluginDir(srvName);
+      } catch {
+        continue;
+      }
+      const managedMatch = plugins.find(
+        (p) => p.dirName === managedDir && (p.mcpServers || []).includes(srvName)
+      );
+      const anyMatch =
+        managedMatch ||
+        plugins.find((p) => (p.mcpServers || []).includes(srvName)) ||
+        null;
+      const summary = summarizeMcpServerConfig(srvName, srvCfg, {
+        schemaDirCandidates: [
+          path.join(this.mcpSchemaRoot, `${managedDir}_${srvName}`),
+          path.join(this.mcpSchemaRoot, srvName),
+        ],
+      });
+      out.push({
+        ...summary,
+        serverName: srvName,
+        managedPluginDir: managedDir,
+        libraryPath: this.mcpLibraryPath,
+        isMountedInWorkspace: Boolean(anyMatch),
+        isEnabledInWorkspace: Boolean(anyMatch && anyMatch.enabled !== false),
+        mountedPluginDir: anyMatch ? anyMatch.dirName : "",
+        isManagedMount: Boolean(managedMatch),
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Parse and merge one or more MCP server configs (from pasted JSON) into ~/.skill-dock/mcp-library/mcp_library.json.
+   */
+  addMcpsToLibrary({ jsonText }) {
+    const incoming = parseMcpImportJson(jsonText);
+    const doc = this._readJsonObject(this.mcpLibraryPath, { mcpServers: {} });
+    if (!doc.mcpServers || typeof doc.mcpServers !== "object" || Array.isArray(doc.mcpServers)) {
+      doc.mcpServers = {};
+    }
+    const added = [];
+    const updated = [];
+    for (const [srvName, srvCfg] of Object.entries(incoming)) {
+      if (Object.prototype.hasOwnProperty.call(doc.mcpServers, srvName)) {
+        updated.push(srvName);
+      } else {
+        added.push(srvName);
+      }
+      doc.mcpServers[srvName] = srvCfg;
+    }
+    this._writeJsonAtomic(this.mcpLibraryPath, doc);
+    return {
+      ok: true,
+      added,
+      updated,
+      totalAdded: added.length,
+      totalUpdated: updated.length,
+      libraryPath: this.mcpLibraryPath,
+    };
+  }
+
+  /**
+   * Remove an MCP server definition from ~/.skill-dock/mcp-library/mcp_library.json.
+   */
+  removeMcpFromLibrary({ serverName }) {
+    const safeName = assertSafeSkillName(serverName);
+    const doc = this._readJsonObject(this.mcpLibraryPath, { mcpServers: {} });
+    if (!doc.mcpServers || !Object.prototype.hasOwnProperty.call(doc.mcpServers, safeName)) {
+      throw new Error(`MCP 總庫中找不到伺服器：${safeName}`);
+    }
+    delete doc.mcpServers[safeName];
+    this._writeJsonAtomic(this.mcpLibraryPath, doc);
+    return { ok: true, removed: true, serverName: safeName };
+  }
+
+  /**
+   * Mount a single MCP server from the MCP library strictly into <workspace>/.agents/plugins/sd-mcp-<slug>/
+   * using an Antigravity-compliant plugin wrapper (plugin.json + mcp_config.json).
+   */
+  mountMcpInWorkspace({ workspace = this.activeWorkspace, serverName }) {
+    const ws = expandUserPath(workspace);
+    const safeName = assertSafeSkillName(serverName);
+    const doc = this._readJsonObject(this.mcpLibraryPath, { mcpServers: {} });
+    const rawCfg = doc?.mcpServers?.[safeName];
+    if (!rawCfg || typeof rawCfg !== "object") {
+      throw new Error(`MCP 總庫中找不到伺服器：${safeName}`);
+    }
+
+    const pluginDir = toManagedMcpPluginDir(safeName);
+    const destRoot = path.join(ws, ".agents", "plugins");
+    fs.mkdirSync(destRoot, { recursive: true });
+    const destDir = path.join(destRoot, pluginDir);
+    assertPathInside(destDir, destRoot);
+
+    if (fs.existsSync(destDir)) {
+      throw new Error(`此專案已掛載 MCP「${safeName}」（${pluginDir}）。`);
+    }
+
+    // Clear stale disabled backup with same managed plugin dir if present
+    const wsDisabledRoot = path.join(ws, ".agents", DISABLED_DIRNAME);
+    const manifest = this._readDisabledManifest(wsDisabledRoot);
+    const disId = `ws:plugin:${pluginDir}`;
+    if (manifest.items[disId]) {
+      const oldBackup = path.join(wsDisabledRoot, manifest.items[disId].storedRel);
+      if (fs.existsSync(oldBackup)) {
+        assertPathInside(oldBackup, wsDisabledRoot);
+        fs.rmSync(oldBackup, { recursive: true, force: true });
+      }
+      delete manifest.items[disId];
+      this._writeDisabledManifest(wsDisabledRoot, manifest);
+    }
+
+    const cfgCopy = JSON.parse(JSON.stringify(rawCfg));
+    if (cfgCopy.env && typeof cfgCopy.env === "object" && "WORKSPACE_ROOT" in cfgCopy.env) {
+      cfgCopy.env.WORKSPACE_ROOT = ws;
+    }
+
+    const pluginMeta = {
+      name: pluginDir,
+      displayName: `MCP: ${safeName}`,
+      version: "1.0.0",
+      description: `Project-scoped MCP server (${safeName}) managed by Skill Dock.`,
+    };
+    const mcpConfig = {
+      mcpServers: {
+        [safeName]: cfgCopy,
+      },
+    };
+
+    const stageDir = path.join(destRoot, `.sd-mcp-stage-${process.pid}-${Date.now()}`);
+    try {
+      fs.mkdirSync(stageDir, { recursive: true });
+      fs.writeFileSync(path.join(stageDir, "plugin.json"), JSON.stringify(pluginMeta, null, 2) + "\n", "utf8");
+      fs.writeFileSync(path.join(stageDir, "mcp_config.json"), JSON.stringify(mcpConfig, null, 2) + "\n", "utf8");
+      fs.renameSync(stageDir, destDir);
+    } finally {
+      if (fs.existsSync(stageDir)) {
+        fs.rmSync(stageDir, { recursive: true, force: true });
+      }
+    }
+
+    return {
+      ok: true,
+      mounted: true,
+      serverName: safeName,
+      pluginDir,
+      workspacePath: destDir,
+    };
+  }
+
+  /**
+   * Unmount a Skill-Dock-managed project MCP wrapper (.agents/plugins/sd-mcp-<slug>/) from the workspace.
+   */
+  unmountMcpFromWorkspace({ workspace = this.activeWorkspace, serverName }) {
+    const ws = expandUserPath(workspace);
+    const safeName = assertSafeSkillName(serverName);
+    const pluginDir = toManagedMcpPluginDir(safeName);
+    const res = this.unmountPluginFromWorkspace({ workspace: ws, pluginDir });
+    return { ok: true, removed: res.removed, serverName: safeName, pluginDir };
+  }
+
+  /**
+   * Move a global standalone MCP server (~/.gemini/config/mcp_config.json or disabled stash) into the MCP library,
+   * safely freeing global context budget. Optionally mounts it strictly into the current workspace right away.
+   */
+  moveGlobalMcpToLibrary({ workspace = this.activeWorkspace, serverName, mountInWorkspace = false }) {
+    const ws = expandUserPath(workspace);
+    const safeName = assertSafeSkillName(serverName);
+    const globalMcpPath = path.join(this.geminiRoot, "config", "mcp_config.json");
+    const globalDoc = this._readJsonObject(globalMcpPath, { mcpServers: {} });
+    const disabledDoc = this._readJsonObject(this.disabledGlobalMcpPath, { mcpServers: {} });
+
+    let sourceKind = "";
+    let cfg = null;
+    if (globalDoc?.mcpServers && Object.prototype.hasOwnProperty.call(globalDoc.mcpServers, safeName)) {
+      sourceKind = "live";
+      cfg = JSON.parse(JSON.stringify(globalDoc.mcpServers[safeName]));
+    } else if (disabledDoc?.mcpServers && Object.prototype.hasOwnProperty.call(disabledDoc.mcpServers, safeName)) {
+      sourceKind = "disabled";
+      cfg = JSON.parse(JSON.stringify(disabledDoc.mcpServers[safeName]));
+    } else {
+      throw new Error(`全域 MCP 設定中找不到伺服器：${safeName}`);
+    }
+
+    // 1. Write into MCP library FIRST so config/secrets are safely preserved before removing from global config
+    const libDoc = this._readJsonObject(this.mcpLibraryPath, { mcpServers: {} });
+    if (!libDoc.mcpServers || typeof libDoc.mcpServers !== "object" || Array.isArray(libDoc.mcpServers)) {
+      libDoc.mcpServers = {};
+    }
+    libDoc.mcpServers[safeName] = cfg;
+    this._writeJsonAtomic(this.mcpLibraryPath, libDoc);
+
+    // 2. Remove from global source
+    if (sourceKind === "live") {
+      delete globalDoc.mcpServers[safeName];
+      this._writeJsonAtomic(globalMcpPath, globalDoc);
+    } else {
+      delete disabledDoc.mcpServers[safeName];
+      this._writeJsonAtomic(this.disabledGlobalMcpPath, disabledDoc);
+    }
+
+    // 3. Optionally mount into current workspace immediately
+    let mountedResult = null;
+    if (mountInWorkspace) {
+      const pluginDir = toManagedMcpPluginDir(safeName);
+      const destDir = path.join(ws, ".agents", "plugins", pluginDir);
+      if (!fs.existsSync(destDir)) {
+        mountedResult = this.mountMcpInWorkspace({ workspace: ws, serverName: safeName });
+      }
+    }
+
+    return {
+      ok: true,
+      moved: true,
+      serverName: safeName,
+      fromGlobal: sourceKind,
+      mountedInWorkspace: Boolean(mountedResult?.mounted),
+      libraryPath: this.mcpLibraryPath,
+    };
+  }
+
   getFullState({ workspace = this.activeWorkspace, forceRefresh = false } = {}) {
     const ws = expandUserPath(workspace);
     if (fs.existsSync(ws) && fs.statSync(ws).isDirectory()) {
@@ -3252,12 +3895,15 @@ export class SkillDockManager {
     const standaloneWsAgents = this.scanWorkspaceAgents(this.activeWorkspace);
     const wsPlugins = this.scanWorkspacePlugins(this.activeWorkspace);
     const pluginLibItems = this.scanPluginLibrary();
+    const mcpCatalog = this.scanMcpLibrary(wsPlugins);
     const globalEff = this.scanGlobalEffectiveCustomizations();
     const pendingChanges = this.getWorkspacePendingChanges({ workspace: this.activeWorkspace });
 
     const activeSkills = [...standaloneWsSkills, ...wsPlugins.flatMap((p) => p.skills)];
     const activeRules = [...standaloneWsRules, ...wsPlugins.flatMap((p) => p.rules)];
     const activeAgents = [...standaloneWsAgents, ...wsPlugins.flatMap((p) => p.agents)];
+    const activeMcps = wsPlugins.flatMap((p) => p.mcps || []);
+    const globalMcps = globalEff.globalMcps || [];
 
     const wsPluginMap = new Map(wsPlugins.map((p) => [p.dirName, p]));
     const pluginCatalog = pluginLibItems.map((pl) => {
@@ -3272,9 +3918,11 @@ export class SkillDockManager {
     const enabledWsSkills = activeSkills.filter((s) => s.enabled !== false);
     const enabledWsRules = activeRules.filter((r) => r.enabled !== false);
     const enabledWsAgents = activeAgents.filter((a) => a.enabled !== false);
+    const enabledWsMcps = activeMcps.filter((m) => m.enabled !== false);
     const enabledGlobalSkills = globalEff.globalSkills.filter((s) => s.enabled !== false);
     const enabledGlobalRules = globalEff.globalRules.filter((r) => r.enabled !== false);
     const enabledGlobalAgents = globalEff.globalAgents.filter((a) => a.enabled !== false);
+    const enabledGlobalMcps = globalMcps.filter((m) => m.enabled !== false);
 
     const modifiedCount = standaloneWsSkills.filter(
       (s) => s.enabled !== false && (s.syncStatus === "modified" || s.syncStatus === "local-only")
@@ -3283,9 +3931,11 @@ export class SkillDockManager {
     const totalSkillTokens = enabledWsSkills.reduce((acc, s) => acc + s.tokensEst, 0);
     const totalRuleTokens = enabledWsRules.reduce((acc, r) => acc + r.tokensEst, 0);
     const totalAgentTokens = enabledWsAgents.reduce((acc, a) => acc + a.tokensEst, 0);
+    const totalMcpTokens = enabledWsMcps.reduce((acc, m) => acc + m.tokensEst, 0);
     const globalSkillTokens = enabledGlobalSkills.reduce((acc, s) => acc + s.tokensEst, 0);
     const globalRuleTokens = enabledGlobalRules.reduce((acc, r) => acc + r.tokensEst, 0);
     const globalAgentTokens = enabledGlobalAgents.reduce((acc, a) => acc + a.tokensEst, 0);
+    const globalMcpTokens = enabledGlobalMcps.reduce((acc, m) => acc + m.tokensEst, 0);
 
     return {
       workspace: this.activeWorkspace,
@@ -3294,6 +3944,7 @@ export class SkillDockManager {
       activeSkills,
       activeRules,
       activeAgents,
+      activeMcps,
       workspacePlugins: wsPlugins.map((p) => ({
         dirName: p.dirName,
         name: p.name,
@@ -3303,15 +3954,19 @@ export class SkillDockManager {
         skillsCount: p.skillsCount,
         rulesCount: p.rulesCount,
         agentsCount: p.agentsCount,
+        mcpsCount: p.mcpsCount || 0,
         hasMcp: p.hasMcp,
+        isManagedMcp: Boolean(p.isManagedMcp),
         mcpServers: p.mcpServers,
         tokensEst: p.tokensEst,
       })),
       pluginCatalog,
+      mcpCatalog,
       globalSkills: globalEff.globalSkills,
       builtinSkills: globalEff.builtinSkills,
       globalRules: globalEff.globalRules,
       globalAgents: globalEff.globalAgents,
+      globalMcps,
       libraries: this.getLibraries(),
       themePreference: this.settings.themePreference || "auto",
       locale: SUPPORTED_LOCALES.includes(this.settings.locale) ? this.settings.locale : "en",
@@ -3324,23 +3979,35 @@ export class SkillDockManager {
         activeSkillsCount: enabledWsSkills.length,
         activeRulesCount: enabledWsRules.length,
         activeAgentsCount: enabledWsAgents.length,
+        activeMcpsCount: enabledWsMcps.length,
         activePluginsCount: wsPlugins.filter((p) => p.enabled !== false).length,
         pluginLibraryCount: pluginCatalog.length,
+        mcpLibraryCount: mcpCatalog.length,
         globalSkillsCount: enabledGlobalSkills.length,
         builtinSkillsCount: globalEff.builtinSkills.length,
         globalRulesCount: enabledGlobalRules.length,
         globalAgentsCount: enabledGlobalAgents.length,
+        globalMcpsCount: enabledGlobalMcps.length,
         unsyncedSkillsCount: modifiedCount,
         pendingChangesCount: pendingChanges.count,
         libraryTotalSkills: idx.items.length,
         workspaceSkillsTokensEst: totalSkillTokens,
         workspaceRulesTokensEst: totalRuleTokens,
         workspaceAgentsTokensEst: totalAgentTokens,
+        workspaceMcpsTokensEst: totalMcpTokens,
         globalSkillsTokensEst: globalSkillTokens,
         globalRulesTokensEst: globalRuleTokens,
         globalAgentsTokensEst: globalAgentTokens,
+        globalMcpsTokensEst: globalMcpTokens,
         totalEffectiveTokensEst:
-          totalSkillTokens + totalRuleTokens + totalAgentTokens + globalSkillTokens + globalRuleTokens + globalAgentTokens,
+          totalSkillTokens +
+          totalRuleTokens +
+          totalAgentTokens +
+          totalMcpTokens +
+          globalSkillTokens +
+          globalRuleTokens +
+          globalAgentTokens +
+          globalMcpTokens,
       },
     };
   }

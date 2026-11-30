@@ -117,12 +117,13 @@ fs.writeFileSync(hooksPath, JSON.stringify(hooks, null, 2) + "\n", "utf8");
 ' "${DEST_DIR}" "${NODE_BIN}"
 
 # 5. Prepare local master libraries without touching existing user skills
-mkdir -p "${LIB_ROOT}/library" "${LIB_ROOT}/plugin-library"
+mkdir -p "${LIB_ROOT}/library" "${LIB_ROOT}/mcp-library" "${LIB_ROOT}/plugin-library"
 
 echo ""
 echo "Skill Dock installed successfully!"
 echo "  Plugin path    : ${DEST_DIR}"
 echo "  Skill library  : ${LIB_ROOT}/library"
+echo "  MCP library    : ${LIB_ROOT}/mcp-library"
 echo "  Plugin library : ${LIB_ROOT}/plugin-library"
 echo ""
 echo "Next steps:"
