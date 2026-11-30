@@ -257,13 +257,13 @@ html, body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* Uniform 4-sided outer padding (top = right = bottom = left) matching main conversation gutter */
+/* Generous responsive horizontal gutters matching main conversation pane, with clean 18px vertical margins */
 .app-shell {
   display: flex;
   flex-direction: column;
   height: 100vh;
   min-height: 480px;
-  padding: 18px;
+  padding: 18px clamp(28px, 6vw, 48px);
   overflow: hidden;
   background: var(--sd-bg);
 }
