@@ -29,14 +29,23 @@
   --sd-bg: #edf1f6;
   --sd-surface: #ffffff;
   --sd-surface-alt: #f5f7fb;
+  --sd-surface-readonly: #f9fafd;
+  --sd-surface-disabled: #f2f5fa;
+  --sd-tab-active-bg: #ffffff;
+  --sd-panel-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
   --sd-text: #0f172a;
   --sd-text-muted: #475569;
   --sd-text-subtle: #64748b;
+  --sd-text-disabled-title: #475569;
+  --sd-text-disabled-desc: #64748b;
   --sd-border: #dce3ec;
-  --sd-border-strong: #c8d2e0;
+  --sd-border-strong: #c4cfde;
 
-  --sd-accent: var(--color-ring-primary, #5b4cf0);
-  --sd-accent-soft: color-mix(in srgb, var(--sd-accent) 14%, transparent);
+  --sd-accent: #5b4cf0;
+  --sd-btn-primary-bg: #5b4cf0;
+  --sd-btn-primary-hover: #4c3de0;
+  --sd-btn-primary-fg: #ffffff;
+  --sd-accent-soft: rgba(91, 76, 240, 0.13);
   --sd-success: #15803d;
   --sd-success-bg: rgba(22, 163, 74, 0.14);
   --sd-warning: #b45309;
@@ -45,6 +54,23 @@
   --sd-danger-bg: rgba(220, 38, 38, 0.14);
   --sd-info: #0369a1;
   --sd-info-bg: rgba(2, 132, 199, 0.14);
+
+  /* Domain Tag Palette — Light */
+  --tag-frontend-bg: rgba(59, 130, 246, 0.14);   --tag-frontend-fg: #1d4ed8;   --tag-frontend-bd: rgba(59, 130, 246, 0.28);
+  --tag-backend-bg: rgba(16, 185, 129, 0.14);    --tag-backend-fg: #047857;    --tag-backend-bd: rgba(16, 185, 129, 0.28);
+  --tag-wordpress-bg: rgba(14, 116, 144, 0.14);  --tag-wordpress-fg: #0e7490;  --tag-wordpress-bd: rgba(14, 116, 144, 0.28);
+  --tag-seo-bg: rgba(245, 158, 11, 0.16);        --tag-seo-fg: #b45309;        --tag-seo-bd: rgba(245, 158, 11, 0.30);
+  --tag-blockchain-bg: rgba(139, 92, 246, 0.15); --tag-blockchain-fg: #6d28d9; --tag-blockchain-bd: rgba(139, 92, 246, 0.30);
+  --tag-reverse-bg: rgba(239, 68, 68, 0.14);     --tag-reverse-fg: #b91c1c;    --tag-reverse-bd: rgba(239, 68, 68, 0.28);
+  --tag-security-bg: rgba(225, 29, 72, 0.14);    --tag-security-fg: #be123c;   --tag-security-bd: rgba(225, 29, 72, 0.28);
+  --tag-database-bg: rgba(20, 184, 166, 0.14);   --tag-database-fg: #0f766e;   --tag-database-bd: rgba(20, 184, 166, 0.28);
+  --tag-mobile-bg: rgba(99, 102, 241, 0.14);     --tag-mobile-fg: #4338ca;     --tag-mobile-bd: rgba(99, 102, 241, 0.28);
+  --tag-devops-bg: rgba(234, 88, 12, 0.14);      --tag-devops-fg: #c2410c;     --tag-devops-bd: rgba(234, 88, 12, 0.28);
+  --tag-ai-bg: rgba(168, 85, 247, 0.14);         --tag-ai-fg: #7e22ce;         --tag-ai-bd: rgba(168, 85, 247, 0.28);
+  --tag-qa-bg: rgba(34, 197, 94, 0.14);          --tag-qa-fg: #15803d;         --tag-qa-bd: rgba(34, 197, 94, 0.28);
+  --tag-creative-bg: rgba(236, 72, 153, 0.14);   --tag-creative-fg: #be185d;   --tag-creative-bd: rgba(236, 72, 153, 0.28);
+  --tag-docs-bg: rgba(100, 116, 139, 0.15);      --tag-docs-fg: #334155;       --tag-docs-bd: rgba(100, 116, 139, 0.28);
+  --tag-workflow-bg: rgba(71, 85, 105, 0.14);    --tag-workflow-fg: #334155;   --tag-workflow-bd: rgba(71, 85, 105, 0.28);
 
   --sd-font: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans TC", sans-serif);
   --sd-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -59,40 +85,105 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --sd-bg: #0e131b;
-    --sd-surface: #171f2b;
-    --sd-surface-alt: #1e2836;
-    --sd-text: #eef2f7;
-    --sd-text-muted: #a3b3c6;
-    --sd-text-subtle: #7c8fa4;
-    --sd-border: #293546;
-    --sd-border-strong: #39485d;
-    --sd-accent: var(--color-ring-primary, #7c6df7);
+    --sd-bg: #11161f;
+    --sd-surface: #1b2332;
+    --sd-surface-alt: #242f42;
+    --sd-surface-readonly: #1f2839;
+    --sd-surface-disabled: #161d2a;
+    --sd-tab-active-bg: #2c3a52;
+    --sd-panel-shadow: 0 6px 20px rgba(0, 0, 0, 0.34);
+    --sd-text: #f3f6fb;
+    --sd-text-muted: #c2cedf;
+    --sd-text-subtle: #98a9bf;
+    --sd-text-disabled-title: #c3cfdf;
+    --sd-text-disabled-desc: #96a7bd;
+    --sd-border: #2f3c52;
+    --sd-border-strong: #445571;
+
+    --sd-accent: #8b95ff;
+    --sd-btn-primary-bg: #5558ee;
+    --sd-btn-primary-hover: #6568f6;
+    --sd-btn-primary-fg: #ffffff;
+    --sd-accent-soft: rgba(139, 149, 255, 0.20);
     --sd-success: #4ade80;
+    --sd-success-bg: rgba(34, 197, 94, 0.20);
     --sd-warning: #fbbf24;
-    --sd-danger: #f87171;
-    --sd-info: #38bdf8;
-    --sd-scroll-thumb: rgba(148, 163, 184, 0.35);
+    --sd-warning-bg: rgba(245, 158, 11, 0.20);
+    --sd-danger: #fca5a5;
+    --sd-danger-bg: rgba(239, 68, 68, 0.22);
+    --sd-info: #7dd3fc;
+    --sd-info-bg: rgba(56, 189, 248, 0.20);
+
+    /* Domain Tag Palette — High-Contrast Accessible Dark */
+    --tag-frontend-bg: rgba(96, 165, 250, 0.18);   --tag-frontend-fg: #93c5fd;   --tag-frontend-bd: rgba(147, 197, 253, 0.34);
+    --tag-backend-bg: rgba(52, 211, 153, 0.18);    --tag-backend-fg: #6ee7b7;    --tag-backend-bd: rgba(110, 231, 183, 0.34);
+    --tag-wordpress-bg: rgba(56, 189, 248, 0.18);  --tag-wordpress-fg: #7dd3fc;  --tag-wordpress-bd: rgba(125, 211, 252, 0.34);
+    --tag-seo-bg: rgba(251, 191, 36, 0.18);        --tag-seo-fg: #fcd34d;        --tag-seo-bd: rgba(252, 211, 77, 0.34);
+    --tag-blockchain-bg: rgba(192, 132, 252, 0.19);--tag-blockchain-fg: #d8b4fe; --tag-blockchain-bd: rgba(216, 180, 254, 0.34);
+    --tag-reverse-bg: rgba(248, 113, 113, 0.19);   --tag-reverse-fg: #fca5a5;    --tag-reverse-bd: rgba(252, 165, 165, 0.34);
+    --tag-security-bg: rgba(251, 113, 133, 0.19);  --tag-security-fg: #fda4af;   --tag-security-bd: rgba(253, 164, 175, 0.34);
+    --tag-database-bg: rgba(45, 212, 191, 0.18);   --tag-database-fg: #5eead4;   --tag-database-bd: rgba(94, 234, 212, 0.34);
+    --tag-mobile-bg: rgba(129, 140, 248, 0.20);    --tag-mobile-fg: #a5b4fc;     --tag-mobile-bd: rgba(165, 180, 252, 0.36);
+    --tag-devops-bg: rgba(251, 146, 60, 0.20);     --tag-devops-fg: #fdba74;     --tag-devops-bd: rgba(253, 186, 116, 0.36);
+    --tag-ai-bg: rgba(192, 132, 252, 0.20);        --tag-ai-fg: #e9d5ff;         --tag-ai-bd: rgba(216, 180, 254, 0.36);
+    --tag-qa-bg: rgba(74, 222, 128, 0.18);         --tag-qa-fg: #86efac;         --tag-qa-bd: rgba(134, 239, 172, 0.34);
+    --tag-creative-bg: rgba(244, 114, 182, 0.19);  --tag-creative-fg: #f9a8d4;   --tag-creative-bd: rgba(249, 168, 212, 0.34);
+    --tag-docs-bg: rgba(148, 163, 184, 0.20);      --tag-docs-fg: #e2e8f0;       --tag-docs-bd: rgba(203, 213, 225, 0.34);
+    --tag-workflow-bg: rgba(148, 163, 184, 0.18);  --tag-workflow-fg: #cbd5e1;   --tag-workflow-bd: rgba(203, 213, 225, 0.32);
+
+    --sd-scroll-thumb: rgba(148, 163, 184, 0.42);
   }
 }
 
 /* Reflect <meta name="color-scheme"> override back into CSS per modern-web-guidance/dark-mode-toggle */
 :root:has(> head > meta[name="color-scheme"][content="dark"]) {
   color-scheme: dark;
-  --sd-bg: #0e131b;
-  --sd-surface: #171f2b;
-  --sd-surface-alt: #1e2836;
-  --sd-text: #eef2f7;
-  --sd-text-muted: #a3b3c6;
-  --sd-text-subtle: #7c8fa4;
-  --sd-border: #293546;
-  --sd-border-strong: #39485d;
-  --sd-accent: var(--color-ring-primary, #7c6df7);
+  --sd-bg: #11161f;
+  --sd-surface: #1b2332;
+  --sd-surface-alt: #242f42;
+  --sd-surface-readonly: #1f2839;
+  --sd-surface-disabled: #161d2a;
+  --sd-tab-active-bg: #2c3a52;
+  --sd-panel-shadow: 0 6px 20px rgba(0, 0, 0, 0.34);
+  --sd-text: #f3f6fb;
+  --sd-text-muted: #c2cedf;
+  --sd-text-subtle: #98a9bf;
+  --sd-text-disabled-title: #c3cfdf;
+  --sd-text-disabled-desc: #96a7bd;
+  --sd-border: #2f3c52;
+  --sd-border-strong: #445571;
+
+  --sd-accent: #8b95ff;
+  --sd-btn-primary-bg: #5558ee;
+  --sd-btn-primary-hover: #6568f6;
+  --sd-btn-primary-fg: #ffffff;
+  --sd-accent-soft: rgba(139, 149, 255, 0.20);
   --sd-success: #4ade80;
+  --sd-success-bg: rgba(34, 197, 94, 0.20);
   --sd-warning: #fbbf24;
-  --sd-danger: #f87171;
-  --sd-info: #38bdf8;
-  --sd-scroll-thumb: rgba(148, 163, 184, 0.35);
+  --sd-warning-bg: rgba(245, 158, 11, 0.20);
+  --sd-danger: #fca5a5;
+  --sd-danger-bg: rgba(239, 68, 68, 0.22);
+  --sd-info: #7dd3fc;
+  --sd-info-bg: rgba(56, 189, 248, 0.20);
+
+  --tag-frontend-bg: rgba(96, 165, 250, 0.18);   --tag-frontend-fg: #93c5fd;   --tag-frontend-bd: rgba(147, 197, 253, 0.34);
+  --tag-backend-bg: rgba(52, 211, 153, 0.18);    --tag-backend-fg: #6ee7b7;    --tag-backend-bd: rgba(110, 231, 183, 0.34);
+  --tag-wordpress-bg: rgba(56, 189, 248, 0.18);  --tag-wordpress-fg: #7dd3fc;  --tag-wordpress-bd: rgba(125, 211, 252, 0.34);
+  --tag-seo-bg: rgba(251, 191, 36, 0.18);        --tag-seo-fg: #fcd34d;        --tag-seo-bd: rgba(252, 211, 77, 0.34);
+  --tag-blockchain-bg: rgba(192, 132, 252, 0.19);--tag-blockchain-fg: #d8b4fe; --tag-blockchain-bd: rgba(216, 180, 254, 0.34);
+  --tag-reverse-bg: rgba(248, 113, 113, 0.19);   --tag-reverse-fg: #fca5a5;    --tag-reverse-bd: rgba(252, 165, 165, 0.34);
+  --tag-security-bg: rgba(251, 113, 133, 0.19);  --tag-security-fg: #fda4af;   --tag-security-bd: rgba(253, 164, 175, 0.34);
+  --tag-database-bg: rgba(45, 212, 191, 0.18);   --tag-database-fg: #5eead4;   --tag-database-bd: rgba(94, 234, 212, 0.34);
+  --tag-mobile-bg: rgba(129, 140, 248, 0.20);    --tag-mobile-fg: #a5b4fc;     --tag-mobile-bd: rgba(165, 180, 252, 0.36);
+  --tag-devops-bg: rgba(251, 146, 60, 0.20);     --tag-devops-fg: #fdba74;     --tag-devops-bd: rgba(253, 186, 116, 0.36);
+  --tag-ai-bg: rgba(192, 132, 252, 0.20);        --tag-ai-fg: #e9d5ff;         --tag-ai-bd: rgba(216, 180, 254, 0.36);
+  --tag-qa-bg: rgba(74, 222, 128, 0.18);         --tag-qa-fg: #86efac;         --tag-qa-bd: rgba(134, 239, 172, 0.34);
+  --tag-creative-bg: rgba(244, 114, 182, 0.19);  --tag-creative-fg: #f9a8d4;   --tag-creative-bd: rgba(249, 168, 212, 0.34);
+  --tag-docs-bg: rgba(148, 163, 184, 0.20);      --tag-docs-fg: #e2e8f0;       --tag-docs-bd: rgba(203, 213, 225, 0.34);
+  --tag-workflow-bg: rgba(148, 163, 184, 0.18);  --tag-workflow-fg: #cbd5e1;   --tag-workflow-bd: rgba(203, 213, 225, 0.32);
+
+  --sd-scroll-thumb: rgba(148, 163, 184, 0.42);
 }
 
 :root:has(> head > meta[name="color-scheme"][content="light"]) {
@@ -100,16 +191,48 @@
   --sd-bg: #edf1f6;
   --sd-surface: #ffffff;
   --sd-surface-alt: #f5f7fb;
+  --sd-surface-readonly: #f9fafd;
+  --sd-surface-disabled: #f2f5fa;
+  --sd-tab-active-bg: #ffffff;
+  --sd-panel-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
   --sd-text: #0f172a;
   --sd-text-muted: #475569;
   --sd-text-subtle: #64748b;
+  --sd-text-disabled-title: #475569;
+  --sd-text-disabled-desc: #64748b;
   --sd-border: #dce3ec;
-  --sd-border-strong: #c8d2e0;
-  --sd-accent: var(--color-ring-primary, #5b4cf0);
+  --sd-border-strong: #c4cfde;
+
+  --sd-accent: #5b4cf0;
+  --sd-btn-primary-bg: #5b4cf0;
+  --sd-btn-primary-hover: #4c3de0;
+  --sd-btn-primary-fg: #ffffff;
+  --sd-accent-soft: rgba(91, 76, 240, 0.13);
   --sd-success: #15803d;
+  --sd-success-bg: rgba(22, 163, 74, 0.14);
   --sd-warning: #b45309;
+  --sd-warning-bg: rgba(217, 119, 6, 0.16);
   --sd-danger: #b91c1c;
+  --sd-danger-bg: rgba(220, 38, 38, 0.14);
   --sd-info: #0369a1;
+  --sd-info-bg: rgba(2, 132, 199, 0.14);
+
+  --tag-frontend-bg: rgba(59, 130, 246, 0.14);   --tag-frontend-fg: #1d4ed8;   --tag-frontend-bd: rgba(59, 130, 246, 0.28);
+  --tag-backend-bg: rgba(16, 185, 129, 0.14);    --tag-backend-fg: #047857;    --tag-backend-bd: rgba(16, 185, 129, 0.28);
+  --tag-wordpress-bg: rgba(14, 116, 144, 0.14);  --tag-wordpress-fg: #0e7490;  --tag-wordpress-bd: rgba(14, 116, 144, 0.28);
+  --tag-seo-bg: rgba(245, 158, 11, 0.16);        --tag-seo-fg: #b45309;        --tag-seo-bd: rgba(245, 158, 11, 0.30);
+  --tag-blockchain-bg: rgba(139, 92, 246, 0.15); --tag-blockchain-fg: #6d28d9; --tag-blockchain-bd: rgba(139, 92, 246, 0.30);
+  --tag-reverse-bg: rgba(239, 68, 68, 0.14);     --tag-reverse-fg: #b91c1c;    --tag-reverse-bd: rgba(239, 68, 68, 0.28);
+  --tag-security-bg: rgba(225, 29, 72, 0.14);    --tag-security-fg: #be123c;   --tag-security-bd: rgba(225, 29, 72, 0.28);
+  --tag-database-bg: rgba(20, 184, 166, 0.14);   --tag-database-fg: #0f766e;   --tag-database-bd: rgba(20, 184, 166, 0.28);
+  --tag-mobile-bg: rgba(99, 102, 241, 0.14);     --tag-mobile-fg: #4338ca;     --tag-mobile-bd: rgba(99, 102, 241, 0.28);
+  --tag-devops-bg: rgba(234, 88, 12, 0.14);      --tag-devops-fg: #c2410c;     --tag-devops-bd: rgba(234, 88, 12, 0.28);
+  --tag-ai-bg: rgba(168, 85, 247, 0.14);         --tag-ai-fg: #7e22ce;         --tag-ai-bd: rgba(168, 85, 247, 0.28);
+  --tag-qa-bg: rgba(34, 197, 94, 0.14);          --tag-qa-fg: #15803d;         --tag-qa-bd: rgba(34, 197, 94, 0.28);
+  --tag-creative-bg: rgba(236, 72, 153, 0.14);   --tag-creative-fg: #be185d;   --tag-creative-bd: rgba(236, 72, 153, 0.28);
+  --tag-docs-bg: rgba(100, 116, 139, 0.15);      --tag-docs-fg: #334155;       --tag-docs-bd: rgba(100, 116, 139, 0.28);
+  --tag-workflow-bg: rgba(71, 85, 105, 0.14);    --tag-workflow-fg: #334155;   --tag-workflow-bd: rgba(71, 85, 105, 0.28);
+
   --sd-scroll-thumb: rgba(100, 116, 139, 0.42);
 }
 
@@ -134,12 +257,15 @@ html, body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* Uniform 4-sided outer padding (top = right = bottom = left) matching main conversation gutter */
 .app-shell {
   display: flex;
   flex-direction: column;
   height: 100vh;
   min-height: 480px;
+  padding: 18px;
   overflow: hidden;
+  background: var(--sd-bg);
 }
 
 /* Header (minimal top bar with brand + more menu) */
@@ -149,7 +275,7 @@ html, body {
   z-index: 25;
   display: flex;
   flex-direction: column;
-  padding: 9px 12px 6px;
+  padding: 0 0 10px 0;
   background: var(--sd-bg);
 }
 
@@ -225,7 +351,7 @@ html, body {
 .folder-panel {
   border-radius: 12px;
   background: var(--sd-surface);
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+  box-shadow: var(--sd-panel-shadow);
 }
 
 .folder-panel.first-tab-active {
@@ -358,7 +484,7 @@ html, body {
 :root:has(> head > meta[name="color-scheme"][content="light"]) .theme-label-to-dark { display: inline; }
 
 .ws-bar-inside {
-  padding: 9px 12px;
+  padding: 10px 14px;
   background: var(--sd-surface);
   border-bottom: 1px solid var(--sd-border);
 }
@@ -540,12 +666,17 @@ html, body {
 .ws-select, .text-input, .select-sm {
   background: var(--sd-surface-alt);
   color: var(--sd-text);
-  border: 1px solid var(--sd-border);
+  border: 1px solid var(--sd-border-strong);
   border-radius: var(--sd-radius-sm);
   font-family: inherit;
   font-size: 12px;
   padding: 6px 9px;
   outline: none;
+}
+
+.text-input::placeholder {
+  color: var(--sd-text-subtle);
+  opacity: 0.9;
 }
 
 .ws-select {
@@ -575,6 +706,7 @@ html, body {
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 
 .btn:hover:not(:disabled) {
@@ -587,10 +719,15 @@ html, body {
 }
 
 .btn-primary {
-  background: var(--sd-accent);
-  border-color: var(--sd-accent);
-  color: var(--color-text-inverse, #ffffff);
+  background: var(--sd-btn-primary-bg);
+  border-color: var(--sd-btn-primary-bg);
+  color: var(--sd-btn-primary-fg);
   font-weight: 600;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--sd-btn-primary-hover);
+  border-color: var(--sd-btn-primary-hover);
 }
 
 .btn-warning {
@@ -631,12 +768,12 @@ html, body {
   font-size: 11px;
 }
 
-/* Main Full-Height Tab Container */
+/* Main Full-Height Tab Container (outer 4-sided padding is owned uniformly by .app-shell) */
 .main-body {
   flex: 1 1 auto;
   min-height: 0;
   overflow: hidden;
-  padding: 2px 12px 12px;
+  padding: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -675,7 +812,7 @@ html, body {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 9px 12px;
+  padding: 9px 14px;
   border-bottom: 1px solid var(--sd-border);
   background: var(--sd-surface-alt);
   flex-wrap: wrap;
@@ -729,9 +866,9 @@ html, body {
 }
 
 .tab-btn[aria-selected="true"] {
-  background: var(--sd-surface);
+  background: var(--sd-tab-active-bg);
   color: var(--sd-text);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
 }
 
 /* Search & Library Filter Bar */
@@ -739,7 +876,7 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 7px;
-  padding: 10px 12px;
+  padding: 10px 14px;
   border-bottom: 1px solid var(--sd-border);
 }
 
@@ -785,7 +922,7 @@ html, body {
 }
 
 .item-card {
-  padding: 9px 12px;
+  padding: 10px 14px;
   border-bottom: 1px solid var(--sd-border);
   display: flex;
   flex-direction: column;
@@ -807,7 +944,7 @@ html, body {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  padding: 7px 12px;
+  padding: 8px 14px;
   border-bottom: 1px solid var(--sd-border);
   background: var(--sd-bg);
 }
@@ -858,7 +995,7 @@ html, body {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 12px;
+  padding: 8px 14px;
   border-top: 1px solid var(--sd-border);
   background: var(--sd-surface-alt);
   flex-wrap: wrap;
@@ -938,9 +1075,9 @@ html, body {
 }
 
 .page-btn.active {
-  background: var(--sd-accent);
-  border-color: var(--sd-accent);
-  color: var(--color-text-inverse, #ffffff);
+  background: var(--sd-btn-primary-bg);
+  border-color: var(--sd-btn-primary-bg);
+  color: var(--sd-btn-primary-fg);
   font-weight: 700;
 }
 
@@ -957,12 +1094,25 @@ html, body {
 }
 
 .item-card-readonly {
-  background: color-mix(in srgb, var(--sd-surface-alt) 52%, var(--sd-surface));
+  background: var(--sd-surface-readonly);
 }
 
+/* Keep disabled cards clearly legible in both light & dark modes without muddy low opacity */
 .item-card-disabled {
-  opacity: 0.58;
-  background: color-mix(in srgb, var(--sd-surface-alt) 78%, var(--sd-surface));
+  background: var(--sd-surface-disabled);
+}
+
+.item-card-disabled .item-name {
+  color: var(--sd-text-disabled-title);
+}
+
+.item-card-disabled .item-desc {
+  color: var(--sd-text-disabled-desc);
+}
+
+.item-card-disabled .tag-pill,
+.item-card-disabled .badge {
+  opacity: 0.88;
 }
 
 .badge-readonly {
@@ -1205,9 +1355,9 @@ input[type="checkbox"][switch].sd-switch:disabled {
 }
 
 .tag-chip.active {
-  background: var(--sd-accent);
-  border-color: var(--sd-accent);
-  color: var(--color-text-inverse, #ffffff);
+  background: var(--sd-btn-primary-bg);
+  border-color: var(--sd-btn-primary-bg);
+  color: var(--sd-btn-primary-fg);
 }
 
 .tag-pill {
@@ -1222,40 +1372,22 @@ input[type="checkbox"][switch].sd-switch:disabled {
   cursor: pointer;
 }
 
-.tag-frontend { background: rgba(59, 130, 246, 0.14); color: #2563eb; border-color: rgba(59, 130, 246, 0.25); }
-.tag-backend  { background: rgba(16, 185, 129, 0.14); color: #059669; border-color: rgba(16, 185, 129, 0.25); }
-.tag-wordpress { background: rgba(14, 116, 144, 0.14); color: #0e7490; border-color: rgba(14, 116, 144, 0.25); }
-.tag-seo      { background: rgba(245, 158, 11, 0.16); color: #b45309; border-color: rgba(245, 158, 11, 0.28); }
-.tag-blockchain { background: rgba(139, 92, 246, 0.15); color: #7c3aed; border-color: rgba(139, 92, 246, 0.28); }
-.tag-reverse  { background: rgba(239, 68, 68, 0.14); color: #dc2626; border-color: rgba(239, 68, 68, 0.28); }
-.tag-security { background: rgba(225, 29, 72, 0.14); color: #be123c; border-color: rgba(225, 29, 72, 0.26); }
-.tag-database { background: rgba(20, 184, 166, 0.14); color: #0f766e; border-color: rgba(20, 184, 166, 0.26); }
-.tag-mobile   { background: rgba(99, 102, 241, 0.14); color: #4f46e5; border-color: rgba(99, 102, 241, 0.26); }
-.tag-devops   { background: rgba(234, 88, 12, 0.14); color: #c2410c; border-color: rgba(234, 88, 12, 0.26); }
-.tag-ai       { background: rgba(168, 85, 247, 0.14); color: #9333ea; border-color: rgba(168, 85, 247, 0.26); }
-.tag-qa       { background: rgba(34, 197, 94, 0.14); color: #15803d; border-color: rgba(34, 197, 94, 0.26); }
-.tag-creative { background: rgba(236, 72, 153, 0.14); color: #be185d; border-color: rgba(236, 72, 153, 0.26); }
-.tag-docs     { background: rgba(100, 116, 139, 0.15); color: #475569; border-color: rgba(100, 116, 139, 0.25); }
-.tag-workflow { background: rgba(71, 85, 105, 0.14); color: #334155; border-color: rgba(71, 85, 105, 0.25); }
-.tag-custom   { background: var(--sd-accent-soft); color: var(--sd-text); border-color: var(--sd-border-strong); }
-
-@media (prefers-color-scheme: dark) {
-  .tag-frontend { color: #60a5fa; }
-  .tag-backend  { color: #34d399; }
-  .tag-wordpress { color: #38bdf8; }
-  .tag-seo      { color: #fbbf24; }
-  .tag-blockchain { color: #c084fc; }
-  .tag-reverse  { color: #f87171; }
-  .tag-security { color: #fb7185; }
-  .tag-database { color: #2dd4bf; }
-  .tag-mobile   { color: #818cf8; }
-  .tag-devops   { color: #fb923c; }
-  .tag-ai       { color: #d8b4fe; }
-  .tag-qa       { color: #4ade80; }
-  .tag-creative { color: #f472b6; }
-  .tag-docs     { color: #cbd5e1; }
-  .tag-workflow { color: #94a3b8; }
-}
+.tag-frontend   { background: var(--tag-frontend-bg);   color: var(--tag-frontend-fg);   border-color: var(--tag-frontend-bd); }
+.tag-backend    { background: var(--tag-backend-bg);    color: var(--tag-backend-fg);    border-color: var(--tag-backend-bd); }
+.tag-wordpress  { background: var(--tag-wordpress-bg);  color: var(--tag-wordpress-fg);  border-color: var(--tag-wordpress-bd); }
+.tag-seo        { background: var(--tag-seo-bg);        color: var(--tag-seo-fg);        border-color: var(--tag-seo-bd); }
+.tag-blockchain { background: var(--tag-blockchain-bg); color: var(--tag-blockchain-fg); border-color: var(--tag-blockchain-bd); }
+.tag-reverse    { background: var(--tag-reverse-bg);    color: var(--tag-reverse-fg);    border-color: var(--tag-reverse-bd); }
+.tag-security   { background: var(--tag-security-bg);   color: var(--tag-security-fg);   border-color: var(--tag-security-bd); }
+.tag-database   { background: var(--tag-database-bg);   color: var(--tag-database-fg);   border-color: var(--tag-database-bd); }
+.tag-mobile     { background: var(--tag-mobile-bg);     color: var(--tag-mobile-fg);     border-color: var(--tag-mobile-bd); }
+.tag-devops     { background: var(--tag-devops-bg);     color: var(--tag-devops-fg);     border-color: var(--tag-devops-bd); }
+.tag-ai         { background: var(--tag-ai-bg);         color: var(--tag-ai-fg);         border-color: var(--tag-ai-bd); }
+.tag-qa         { background: var(--tag-qa-bg);         color: var(--tag-qa-fg);         border-color: var(--tag-qa-bd); }
+.tag-creative   { background: var(--tag-creative-bg);   color: var(--tag-creative-fg);   border-color: var(--tag-creative-bd); }
+.tag-docs       { background: var(--tag-docs-bg);       color: var(--tag-docs-fg);       border-color: var(--tag-docs-bd); }
+.tag-workflow   { background: var(--tag-workflow-bg);   color: var(--tag-workflow-fg);   border-color: var(--tag-workflow-bd); }
+.tag-custom     { background: var(--sd-accent-soft);    color: var(--sd-text);           border-color: var(--sd-border-strong); }
 
 .tag-row {
   display: flex;
@@ -1281,9 +1413,9 @@ input[type="checkbox"][switch].sd-switch:disabled {
 }
 
 .tag-toggle.selected {
-  background: var(--sd-accent);
-  border-color: var(--sd-accent);
-  color: var(--color-text-inverse, #ffffff);
+  background: var(--sd-btn-primary-bg);
+  border-color: var(--sd-btn-primary-bg);
+  color: var(--sd-btn-primary-fg);
   font-weight: 600;
 }
 
