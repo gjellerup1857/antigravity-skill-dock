@@ -856,3 +856,50 @@ test("Locale preference defaults to English, persists across reloads for all 5 l
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+test("Batch enable copies multiple selected skills in one call, skips already-active copies safely, and isolates errors", () => {
+  const { base, libDir, wsDir, dataDir } = makeTempEnv();
+  try {
+    writeSkill(libDir, "batch-alpha", { description: "Alpha skill", body: "# Alpha\n" });
+    writeSkill(libDir, "batch-beta", { description: "Beta skill", body: "# Beta\n" });
+    writeSkill(libDir, "batch-gamma", { description: "Gamma skill", body: "# Gamma\n" });
+
+    const mgr = new SkillDockManager({
+      dataDir,
+      initialWorkspace: wsDir,
+      geminiRoot: path.join(base, "empty-gemini"),
+      pluginLibraryDir: path.join(base, "empty-plugs"),
+      libraryRulesDir: path.join(base, "lib-rules"),
+      libraryAgentsDir: path.join(base, "lib-agents"),
+    });
+    mgr.settings.libraries = [{ id: "lib1", name: "Lib 1", path: libDir, enabled: true }];
+    mgr._saveSettings();
+
+    // Pre-enable alpha and modify it locally to verify batch enable never overwrites local edits
+    mgr.enableSkillInWorkspace({ workspace: wsDir, skillName: "batch-alpha", libraryId: "lib1" });
+    const alphaMd = path.join(wsDir, ".agents", "skills", "batch-alpha", "SKILL.md");
+    fs.appendFileSync(alphaMd, "\nLOCAL_EDIT_PRESERVED\n");
+
+    const res = mgr.enableSkillsBatchInWorkspace({
+      workspace: wsDir,
+      items: [
+        { skillName: "batch-alpha", libraryId: "lib1" },
+        { skillName: "batch-beta", libraryId: "lib1" },
+        { skillName: "batch-gamma" }, // omit libraryId to verify auto-resolution across pages
+        { skillName: "batch-beta" },  // duplicate entry should dedup cleanly
+        { skillName: "non-existent-skill" },
+        { skillName: "../escape-attempt" },
+      ],
+    });
+
+    assert.equal(res.ok, true);
+    assert.deepEqual(res.enabled, ["batch-beta", "batch-gamma"]);
+    assert.deepEqual(res.skipped, ["batch-alpha"]);
+    assert.equal(res.failedCount, 2);
+    assert.ok(fs.readFileSync(alphaMd, "utf8").includes("LOCAL_EDIT_PRESERVED"), "existing workspace skill untouched");
+    assert.ok(fs.existsSync(path.join(wsDir, ".agents", "skills", "batch-beta", "SKILL.md")));
+    assert.ok(fs.existsSync(path.join(wsDir, ".agents", "skills", "batch-gamma", "SKILL.md")));
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});

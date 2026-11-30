@@ -469,6 +469,40 @@ async function main() {
 
   registerAppTool(
     server,
+    "dock_enable_skills_batch",
+    {
+      description: "Batch copy multiple selected skills from master libraries into <workspace>/.agents/skills/.",
+      inputSchema: {
+        workspace: z.string().optional(),
+        items: z
+          .array(
+            z.object({
+              skillName: z.string().min(1),
+              libraryId: z.string().optional(),
+            })
+          )
+          .min(1)
+          .max(200),
+      },
+      _meta: APP_ONLY,
+    },
+    async (args) => {
+      try {
+        const ws = args.workspace || manager.activeWorkspace;
+        const result = manager.enableSkillsBatchInWorkspace({
+          workspace: ws,
+          items: args.items,
+        });
+        const state = manager.getFullState({ workspace: ws });
+        return okResult("batch_enabled", { ...result, state });
+      } catch (err) {
+        return errResult(err);
+      }
+    }
+  );
+
+  registerAppTool(
+    server,
     "dock_diff_skill",
     {
       description: "Inspect file-level SHA-256 differences and Unified Diff between workspace skill and master library.",

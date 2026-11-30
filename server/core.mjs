@@ -1927,6 +1927,62 @@ export class SkillDockManager {
   }
 
   /**
+   * Batch copy multiple selected skills from master libraries into <workspace>/.agents/skills/.
+   * Safely skips already-active workspace skills (never overwrites local edits) and isolates per-item errors.
+   */
+  enableSkillsBatchInWorkspace({ workspace = this.activeWorkspace, items = [] }) {
+    const ws = expandUserPath(workspace);
+    const list = Array.isArray(items) ? items : [];
+    if (!list.length) {
+      throw new Error("No skills provided for batch enable.");
+    }
+
+    const targetRoot = path.join(ws, ".agents", "skills");
+    const seen = new Set();
+    const enabled = [];
+    const skipped = [];
+    const failed = [];
+
+    for (const rawItem of list) {
+      const rawName = typeof rawItem === "string" ? rawItem : rawItem?.skillName;
+      const libraryId = typeof rawItem === "string" ? "" : String(rawItem?.libraryId || "");
+      let safeName;
+      try {
+        safeName = assertSafeSkillName(rawName);
+      } catch (err) {
+        failed.push({ skillName: String(rawName || ""), error: err.message });
+        continue;
+      }
+
+      if (seen.has(safeName)) continue;
+      seen.add(safeName);
+
+      const destDir = path.join(targetRoot, safeName);
+      if (fs.existsSync(destDir)) {
+        skipped.push(safeName);
+        continue;
+      }
+
+      try {
+        const res = this.enableSkillInWorkspace({ workspace: ws, skillName: safeName, libraryId });
+        enabled.push(res.skillName);
+      } catch (err) {
+        failed.push({ skillName: safeName, error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+
+    return {
+      ok: true,
+      enabled,
+      skipped,
+      failed,
+      enabledCount: enabled.length,
+      skippedCount: skipped.length,
+      failedCount: failed.length,
+    };
+  }
+
+  /**
    * Compute full file-level diff and Unified Diff patches between workspace copy and master library.
    */
   diffWorkspaceSkill({ workspace = this.activeWorkspace, skillName }) {

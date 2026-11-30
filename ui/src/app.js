@@ -50,6 +50,7 @@ const store = {
   currentMixer: null,
   mixerMode: "all", // 'selected' | 'filtered' | 'all'
   mixerSelected: new Set(), // cross-page selected skill dirNames
+  mixerSelectedLibs: new Map(), // dirName -> libraryId for cross-page batch enable
   currentPendingChanges: null,
   changeDecisions: new Map(), // id -> { kind, name, action }
   pendingWorkspaceSwitch: null, // target workspace path waiting after change-review modal
@@ -855,6 +856,18 @@ function updateMixerSelectionUi() {
   els.mixerSelectedInfo.textContent =
     selCount > 0 ? t("mixerSelectedHint", { count: selCount }) : t("mixerDefaultHint");
 
+  // Sync visible enable buttons so any checked skill clearly offers batch-enable when >=2 items are selected
+  if (els.libraryList) {
+    for (const btn of els.libraryList.querySelectorAll('[data-action="enable-skill"]')) {
+      const dir = btn.dataset.skill || "";
+      const isBatchTarget = selCount > 1 && store.mixerSelected.has(dir);
+      btn.textContent = isBatchTarget
+        ? t("btnEnableSelectedToProject", { count: selCount })
+        : t("btnEnableToProject");
+      btn.title = isBatchTarget ? t("btnEnableSelectedTitle", { count: selCount }) : "";
+    }
+  }
+
   const pageItems = store.catalog?.items || [];
   if (!pageItems.length) {
     els.mixerPageSelectAll.checked = false;
@@ -968,21 +981,29 @@ function renderLibrarySection() {
       const comps = (it.companions || [])
         .map((c) => `<span class="badge badge-neutral">${escapeHtml(c)}/</span>`)
         .join("");
+      const isSelected = store.mixerSelected.has(it.dirName);
+      const selCount = store.mixerSelected.size;
+      const isBatchBtn = isSelected && selCount > 1;
+      const enableBtnLabel = isBatchBtn
+        ? t("btnEnableSelectedToProject", { count: selCount })
+        : t("btnEnableToProject");
+      const enableBtnTitle = isBatchBtn
+        ? ` title="${escapeHtml(t("btnEnableSelectedTitle", { count: selCount }))}"`
+        : "";
       const actionBtn = it.isEnabledInWorkspace
         ? `<span class="badge badge-synced">${escapeHtml(t("badgeEnabled"))}</span>`
-        : `<button type="button" class="btn btn-xs btn-primary" data-action="enable-skill" data-skill="${escapeHtml(it.dirName)}" data-lib="${escapeHtml(it.libraryId)}">${escapeHtml(t("btnEnableToProject"))}</button>`;
+        : `<button type="button" class="btn btn-xs btn-primary" data-action="enable-skill" data-skill="${escapeHtml(it.dirName)}" data-lib="${escapeHtml(it.libraryId)}"${enableBtnTitle}>${escapeHtml(enableBtnLabel)}</button>`;
       const alsoText = it.alsoIn?.length ? t("alsoInLibraries", { libs: it.alsoIn.join(", ") }) : "";
       const scoreHtml =
         store.query && it.score
           ? `<span class="badge badge-local">${escapeHtml(t("badgeRelevance", { score: it.score }))}</span>`
           : "";
-      const isSelected = store.mixerSelected.has(it.dirName);
 
       return `
         <div class="item-card library-card-deferred ${isSelected ? "item-card-selected" : ""}">
           <div class="item-top">
             <div class="item-name-group">
-              <input type="checkbox" class="lib-select-chk" data-mixer-select="${escapeHtml(it.dirName)}" ${isSelected ? "checked" : ""} aria-label="${escapeHtml(t("selectForMixerAria", { name: it.name }))}">
+              <input type="checkbox" class="lib-select-chk" data-mixer-select="${escapeHtml(it.dirName)}" data-lib="${escapeHtml(it.libraryId)}" ${isSelected ? "checked" : ""} aria-label="${escapeHtml(t("selectForMixerAria", { name: it.name }))}">
               <span class="item-name">${escapeHtml(it.name)}</span>
               ${comps}
               ${it.manualOnly ? `<span class="badge badge-neutral">${escapeHtml(t("badgeManual"))}</span>` : ""}
@@ -1466,8 +1487,13 @@ els.libraryList.addEventListener("change", (e) => {
   const chk = e.target.closest("[data-mixer-select]");
   if (!chk) return;
   const dir = chk.dataset.mixerSelect;
-  if (chk.checked) store.mixerSelected.add(dir);
-  else store.mixerSelected.delete(dir);
+  if (chk.checked) {
+    store.mixerSelected.add(dir);
+    if (chk.dataset.lib) store.mixerSelectedLibs.set(dir, chk.dataset.lib);
+  } else {
+    store.mixerSelected.delete(dir);
+    store.mixerSelectedLibs.delete(dir);
+  }
   const card = chk.closest(".item-card");
   if (card) card.classList.toggle("item-card-selected", chk.checked);
   updateMixerSelectionUi();
@@ -1477,14 +1503,20 @@ els.mixerPageSelectAll.addEventListener("change", () => {
   const pageItems = store.catalog?.items || [];
   const checkAll = els.mixerPageSelectAll.checked;
   for (const it of pageItems) {
-    if (checkAll) store.mixerSelected.add(it.dirName);
-    else store.mixerSelected.delete(it.dirName);
+    if (checkAll) {
+      store.mixerSelected.add(it.dirName);
+      if (it.libraryId) store.mixerSelectedLibs.set(it.dirName, it.libraryId);
+    } else {
+      store.mixerSelected.delete(it.dirName);
+      store.mixerSelectedLibs.delete(it.dirName);
+    }
   }
   renderLibrarySection();
 });
 
 els.mixerClearSelBtn.addEventListener("click", () => {
   store.mixerSelected.clear();
+  store.mixerSelectedLibs.clear();
   renderLibrarySection();
 });
 
@@ -1927,16 +1959,105 @@ document.addEventListener("click", async (e) => {
       }
       openTagDialog(btn.dataset.skill, cur, auto);
     } else if (action === "enable-skill") {
-      btn.disabled = true;
-      const res = await callTool("dock_enable_skill", {
-        workspace: store.state.workspace,
-        skillName: btn.dataset.skill,
-        libraryId: btn.dataset.lib,
-      });
-      store.state = res.state;
-      await searchCatalog({ resetPage: false, scrollTop: false });
-      renderAll();
-      showToast(t("toastSkillEnabled", { name: btn.dataset.skill }));
+      const clickedSkill = btn.dataset.skill;
+      const clickedLib = btn.dataset.lib || "";
+      const isBatch = store.mixerSelected.has(clickedSkill) && store.mixerSelected.size > 1;
+
+      if (isBatch) {
+        const selectedBtns = Array.from(
+          els.libraryList.querySelectorAll('[data-action="enable-skill"]')
+        ).filter((b) => store.mixerSelected.has(b.dataset.skill));
+        for (const b of selectedBtns) b.disabled = true;
+
+        const batchItems = Array.from(store.mixerSelected).map((dirName) => ({
+          skillName: dirName,
+          libraryId:
+            dirName === clickedSkill && clickedLib
+              ? clickedLib
+              : store.mixerSelectedLibs.get(dirName) || "",
+        }));
+
+        let batchRes;
+        try {
+          batchRes = await callTool("dock_enable_skills_batch", {
+            workspace: store.state.workspace,
+            items: batchItems,
+          });
+        } catch (batchErr) {
+          // Graceful fallback if an already-running MCP server process has not restarted yet
+          if (/not found|unknown tool/i.test(String(batchErr?.message || ""))) {
+            const enabled = [];
+            const skipped = [];
+            const failed = [];
+            let latestState = store.state;
+            for (const item of batchItems) {
+              try {
+                const r = await callTool("dock_enable_skill", {
+                  workspace: store.state.workspace,
+                  skillName: item.skillName,
+                  libraryId: item.libraryId,
+                });
+                enabled.push(item.skillName);
+                if (r?.state) latestState = r.state;
+              } catch (singleErr) {
+                const msg = String(singleErr?.message || "");
+                if (/already active/i.test(msg)) skipped.push(item.skillName);
+                else failed.push({ skillName: item.skillName, error: msg });
+              }
+            }
+            batchRes = {
+              ok: true,
+              enabled,
+              skipped,
+              failed,
+              enabledCount: enabled.length,
+              skippedCount: skipped.length,
+              failedCount: failed.length,
+              state: latestState,
+            };
+          } else {
+            for (const b of selectedBtns) b.disabled = false;
+            throw batchErr;
+          }
+        }
+
+        const failedNames = new Set((batchRes.failed || []).map((f) => f.skillName));
+        for (const item of batchItems) {
+          if (!failedNames.has(item.skillName)) {
+            store.mixerSelected.delete(item.skillName);
+            store.mixerSelectedLibs.delete(item.skillName);
+          }
+        }
+        if (batchRes.state) store.state = batchRes.state;
+        await searchCatalog({ resetPage: false, scrollTop: false });
+        renderAll();
+
+        if ((batchRes.skippedCount || 0) === 0 && (batchRes.failedCount || 0) === 0) {
+          showToast(t("toastSkillsBatchEnabled", { count: batchRes.enabledCount || batchItems.length }));
+        } else {
+          showToast(
+            t("toastSkillsBatchSummary", {
+              enabled: batchRes.enabledCount || 0,
+              skipped: batchRes.skippedCount || 0,
+              failed: batchRes.failedCount || 0,
+            }),
+            (batchRes.failedCount || 0) > 0 && (batchRes.enabledCount || 0) === 0
+          );
+        }
+      } else {
+        btn.disabled = true;
+        const res = await callTool("dock_enable_skill", {
+          workspace: store.state.workspace,
+          skillName: clickedSkill,
+          libraryId: clickedLib,
+        });
+        store.mixerSelected.delete(clickedSkill);
+        store.mixerSelectedLibs.delete(clickedSkill);
+        store.state = res.state;
+        await searchCatalog({ resetPage: false, scrollTop: false });
+        renderAll();
+        showToast(t("toastSkillEnabled", { name: clickedSkill }));
+      }
     } else if (action === "mount-plugin") {
       btn.disabled = true;
       const res = await callTool("dock_mount_workspace_plugin", {
