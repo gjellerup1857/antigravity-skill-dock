@@ -1,0 +1,15 @@
+# Dependencies (runtime artifacts in dist/ and scripts/ are committed for zero-dependency installs)
+node_modules/
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*.swo
+
+# Logs & temporary files
+*.log
+*.tmp-*
+.env
+.env.*

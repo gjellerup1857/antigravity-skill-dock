@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      var savedScheme = localStorage.getItem("color-scheme");
+      if (savedScheme === "light" || savedScheme === "dark") {
+        document.querySelector('meta[name="color-scheme"]').content = savedScheme;
+      }
+    } catch (e) {}
+  </script>
+  <title>Skill Dock</title>
+  <style>/*__INLINE_CSS__*/</style>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-row">
+        <div class="brand">
+          <span class="brand-dot" aria-hidden="true"></span>
+          <span>Skill Dock</span>
+        </div>
+        <span class="spacer"></span>
+        <label class="theme-switch" title="切換日間／夜間模式">
+          <input id="theme-switch" type="checkbox" role="switch" class="theme-switch-input" aria-label="切換日間或夜間模式">
+          <span class="theme-switch-track" aria-hidden="true">
+            <svg class="theme-icon theme-icon-sun-bg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="4"></circle>
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+            </svg>
+            <svg class="theme-icon theme-icon-moon-bg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+            </svg>
+            <span class="theme-switch-thumb">
+              <svg class="theme-thumb-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="4"></circle>
+                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+              </svg>
+              <svg class="theme-thumb-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+              </svg>
+            </span>
+          </span>
+          <span class="sr-only theme-label-to-dark">切換至夜間模式</span>
+          <span class="sr-only theme-label-to-light">切換至日間模式</span>
+        </label>
+      </div>
+    </header>
+
+    <main class="main-body">
+      <!-- 僅於偵測到專案 Skills/Rules/Agents 異動時自動顯示，0 異動時完全隱藏 -->
+      <div id="unsynced-banner" class="unsynced-banner" hidden>
+        <div id="unsynced-text" style="flex:1"></div>
+        <button id="banner-changes-btn" type="button" class="btn btn-xs btn-warning">檢視異動並覆蓋總庫</button>
+      </div>
+
+      <!-- 圓潤資料夾風格主分頁（Option 10 質感升級）：當前專案 ｜ 總庫 -->
+      <div class="folder-tabs-shell">
+        <nav class="folder-tabs" role="tablist" aria-label="主功能分頁">
+          <button id="main-tab-project" type="button" class="folder-tab-btn" role="tab" aria-selected="true" aria-controls="panel-project">
+            <span class="folder-tab-dot" aria-hidden="true"></span>
+            <span>當前專案</span>
+          </button>
+          <button id="main-tab-library" type="button" class="folder-tab-btn" role="tab" aria-selected="false" aria-controls="panel-library">
+            <span class="folder-tab-dot" aria-hidden="true"></span>
+            <span>總庫</span>
+          </button>
+        </nav>
+
+        <!-- 主分頁 1：當前專案（專案切換列 ＋ 已掛載 Skills / Rules / Agents） -->
+        <section id="panel-project" class="section section-fill folder-panel first-tab-active" role="tabpanel" aria-labelledby="main-tab-project">
+          <div class="ws-bar ws-bar-inside">
+            <select id="ws-select" class="ws-select" aria-label="切換目前專案資料夾"></select>
+            <input id="ws-custom-input" type="text" class="text-input" style="width:155px" placeholder="手動貼上專案路徑…" aria-label="手動輸入專案資料夾路徑">
+            <button id="ws-apply-btn" type="button" class="btn btn-xs">切換</button>
+          </div>
+          <div class="section-header">
+            <div class="section-title section-title-bold">已掛載</div>
+            <div class="tabs" role="tablist">
+              <button id="tab-skills" type="button" class="tab-btn" role="tab" aria-selected="true">Skills(0)</button>
+              <button id="tab-rules" type="button" class="tab-btn" role="tab" aria-selected="false">Rules(0)</button>
+              <button id="tab-agents" type="button" class="tab-btn" role="tab" aria-selected="false">Agents(0)</button>
+            </div>
+            <span class="spacer"></span>
+            <div class="header-actions">
+              <button id="audit-btn" type="button" class="btn btn-xs btn-primary" title="檢查此專案 Skills、Rules、Agents 是否重複或冗餘，並一鍵傳送給左側 Antigravity 優化">專案優化</button>
+              <button id="refresh-project-btn" type="button" class="btn btn-xs" title="重新掃描專案與總庫">重新整理</button>
+            </div>
+          </div>
+          <div class="scope-bar">
+            <div class="scope-pills" role="group" aria-label="依來源篩選">
+              <button type="button" class="chip active" data-scope-filter="all">全部</button>
+              <button type="button" class="chip" data-scope-filter="workspace">專案</button>
+              <button type="button" class="chip" data-scope-filter="global">全域</button>
+              <button type="button" class="chip" data-scope-filter="system">系統</button>
+            </div>
+            <div class="active-search-wrap">
+              <input id="active-search-input" type="search" class="text-input active-search-input" placeholder="搜尋目前專案 Skills / Rules / Agents…" aria-label="搜尋已掛載的 Skills、Rules 與 Agents">
+              <button id="active-search-clear" type="button" class="btn btn-xs btn-ghost active-search-clear" aria-label="清除搜尋" hidden>✕</button>
+            </div>
+          </div>
+          <div id="active-list" class="item-list list-scroll-fill"></div>
+          <div class="section-footer">
+            <span class="spacer"></span>
+            <span id="active-summary" class="metric-pill">總使用 ~0 tok</span>
+          </div>
+        </section>
+
+        <!-- 主分頁 2：總庫（不顯示專案切換列；提供 Skills 分頁、多選、Skill Mixer 與外掛套件） -->
+        <section id="panel-library" class="section section-fill folder-panel" role="tabpanel" aria-labelledby="main-tab-library" hidden>
+          <div class="section-header folder-panel-top">
+            <div class="tabs" role="tablist">
+              <button id="lib-tab-skills" type="button" class="tab-btn" role="tab" aria-selected="true">Skills(0)</button>
+              <button id="lib-tab-plugins" type="button" class="tab-btn" role="tab" aria-selected="false">外掛套件(0)</button>
+            </div>
+            <span class="spacer"></span>
+            <div class="header-actions">
+              <button id="mixer-btn" type="button" class="btn btn-xs btn-primary" title="將選中的 Skills 或總庫傳送到左側對話，分析重複、冗餘、可合併或可刪除項目">Skill Mixer</button>
+              <button id="refresh-library-btn" type="button" class="btn btn-xs" title="重新掃描總庫與專案">重新整理</button>
+            </div>
+          </div>
+          <div id="skills-search-bar" class="search-bar">
+            <div class="search-row">
+              <input id="search-input" type="search" class="text-input search-input" placeholder="搜尋總庫 Skill（支援繁中/英文與標籤，如：前端、後端、WordPress、區塊鏈、逆向、SEO）…" aria-label="搜尋總庫 Skill">
+              <button id="search-clear-btn" type="button" class="btn btn-xs">清除</button>
+            </div>
+            <div id="library-chips" class="filter-chips"></div>
+            <div id="tag-chips" class="tag-bar" aria-label="依標籤篩選 Skills"></div>
+            <div class="mixer-select-bar">
+              <label class="mixer-select-all">
+                <input id="mixer-page-select-all" type="checkbox">
+                <span>選取本頁</span>
+              </label>
+              <span id="mixer-selected-info" class="mixer-selected-info">可跨頁勾選多個 Skill 後點右上「Skill Mixer」進行合併／去重分析</span>
+              <span class="spacer"></span>
+              <button id="mixer-clear-sel-btn" type="button" class="btn btn-xs btn-ghost" hidden>清空選取</button>
+            </div>
+          </div>
+          <div id="library-list" class="item-list list-scroll-fill"></div>
+          <div id="pagination-bar" class="section-footer pagination-bar" hidden>
+            <span id="pagination-info" class="pagination-info"></span>
+            <span class="spacer"></span>
+            <select id="page-size-select" class="select-sm page-size-select" aria-label="每頁顯示筆數">
+              <option value="20" selected>20 / 頁</option>
+              <option value="50">50 / 頁</option>
+              <option value="100">100 / 頁</option>
+            </select>
+            <div id="pagination-controls" class="pagination-controls" role="navigation" aria-label="總庫分頁導覽"></div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- 原生 Modal 1：單一 Skill 差異比對與回寫/刪除確認 -->
+  <dialog id="diff-dialog" aria-labelledby="diff-title">
+    <div class="dialog-header">
+      <h1 id="diff-title">差異比對</h1>
+      <form method="dialog"><button type="submit" class="btn btn-xs btn-ghost" aria-label="關閉">✕</button></form>
+    </div>
+    <div class="dialog-body">
+      <div id="diff-meta"></div>
+      <div id="diff-content" style="display:flex;flex-direction:column;gap:10px;"></div>
+    </div>
+    <div id="diff-footer" class="dialog-footer"></div>
+  </dialog>
+
+  <!-- 原生 Modal 2：專案異動對照與覆蓋總庫精靈（Skills · Rules · Agents） -->
+  <dialog id="changes-dialog" aria-labelledby="changes-title">
+    <div class="dialog-header">
+      <h1 id="changes-title">專案異動檢視：比對原始內容並決定是否覆蓋總庫</h1>
+      <form method="dialog"><button type="submit" class="btn btn-xs btn-ghost" aria-label="關閉">✕</button></form>
+    </div>
+    <div id="changes-body" class="dialog-body"></div>
+    <div id="changes-footer" class="dialog-footer"></div>
+  </dialog>
+
+  <!-- 原生 Modal 3：整包外掛 Switch 切換確認 -->
+  <dialog id="plugin-confirm-dialog" aria-labelledby="plugin-confirm-title">
+    <div class="dialog-header">
+      <h1 id="plugin-confirm-title">整包外掛開關確認</h1>
+      <form method="dialog"><button type="submit" class="btn btn-xs btn-ghost" aria-label="關閉">✕</button></form>
+    </div>
+    <div id="plugin-confirm-body" class="dialog-body"></div>
+    <div class="dialog-footer">
+      <span class="spacer"></span>
+      <form method="dialog"><button type="submit" class="btn" autofocus>取消</button></form>
+      <button id="plugin-confirm-ok" type="button" class="btn btn-primary">確認切換</button>
+    </div>
+  </dialog>
+
+  <!-- 原生 Modal 4：編輯 Skill 標籤 -->
+  <dialog id="tag-dialog" aria-labelledby="tag-dialog-title">
+    <div class="dialog-header">
+      <h1 id="tag-dialog-title">編輯標籤</h1>
+      <form method="dialog"><button type="submit" class="btn btn-xs btn-ghost" aria-label="關閉">✕</button></form>
+    </div>
+    <div class="dialog-body">
+      <div id="tag-dialog-subtitle" style="font-size:12px;color:var(--sd-text-muted);"></div>
+      <div>
+        <div style="font-weight:600;font-size:12px;margin-bottom:6px;">點選切換標籤（支援多選）</div>
+        <div id="tag-preset-grid" class="tag-preset-grid"></div>
+      </div>
+      <div style="border-top:1px solid var(--sd-border);padding-top:10px;display:flex;gap:6px;">
+        <input id="tag-custom-input" type="text" class="text-input" style="flex:1" placeholder="新增自訂標籤（例如：公司專用、常用、防災）…">
+        <button id="tag-custom-add-btn" type="button" class="btn">加入標籤</button>
+      </div>
+    </div>
+    <div class="dialog-footer">
+      <button id="tag-reset-btn" type="button" class="btn btn-xs">恢復自動標籤</button>
+      <span class="spacer"></span>
+      <form method="dialog"><button type="submit" class="btn" autofocus>取消</button></form>
+      <button id="tag-save-btn" type="button" class="btn btn-primary">儲存標籤</button>
+    </div>
+  </dialog>
+
+  <!-- 原生 Modal 5：專案 Skills / Rules / Agents 冗餘與優化健檢 -->
+  <dialog id="audit-dialog" aria-labelledby="audit-dialog-title">
+    <div class="dialog-header">
+      <h1 id="audit-dialog-title">專案優化（Skills · Rules · Agents）</h1>
+      <form method="dialog"><button type="submit" class="btn btn-xs btn-ghost" aria-label="關閉">✕</button></form>
+    </div>
+    <div id="audit-body" class="dialog-body"></div>
+    <div id="audit-footer" class="dialog-footer"></div>
+  </dialog>
+
+  <!-- 原生 Modal 6：Skill Mixer -->
+  <dialog id="mixer-dialog" aria-labelledby="mixer-dialog-title">
+    <div class="dialog-header">
+      <h1 id="mixer-dialog-title">Skill Mixer</h1>
+      <form method="dialog"><button type="submit" class="btn btn-xs btn-ghost" aria-label="關閉">✕</button></form>
+    </div>
+    <div id="mixer-body" class="dialog-body"></div>
+    <div id="mixer-footer" class="dialog-footer"></div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module">/*__INLINE_JS__*/</script>
+</body>
+</html>

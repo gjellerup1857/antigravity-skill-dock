@@ -1,0 +1,2001 @@
+import {
+  App,
+  applyHostStyleVariables,
+} from "@modelcontextprotocol/ext-apps";
+import { z } from "zod";
+
+// Feature-detect native HTML <input type="checkbox" switch> per modern-web-guidance/switch
+if (typeof HTMLInputElement !== "undefined" && !("switch" in HTMLInputElement.prototype)) {
+  document.documentElement.classList.add("no-native-switch");
+}
+
+const app = new App({ name: "Skill Dock", version: "1.0.0" }, {});
+
+const store = {
+  state: null,
+  catalog: null,
+  mainTab: "project", // 'project' | 'library'
+  activeTab: "skills", // 'skills' | 'rules' | 'agents'
+  activeScopeFilter: "all", // 'all' | 'workspace' | 'global' | 'system'
+  activeQuery: "",
+  libraryTab: "skills", // 'skills' | 'plugins'
+  query: "",
+  libraryId: "",
+  selectedTag: "",
+  page: 1,
+  pageSize: 20,
+  currentDiff: null,
+  currentAudit: null,
+  currentMixer: null,
+  mixerMode: "all", // 'selected' | 'filtered' | 'all'
+  mixerSelected: new Set(), // cross-page selected skill dirNames
+  currentPendingChanges: null,
+  changeDecisions: new Map(), // id -> { kind, name, action }
+  pendingWorkspaceSwitch: null, // target workspace path waiting after change-review modal
+  pendingPluginToggle: null, // { checkboxEl, payload }
+  autoPromptedFingerprint: "",
+  editingTagSkill: null,
+  editingTagSet: new Set(),
+  hostTheme: "", // 'light' | 'dark' | ''
+  themePreference: "auto", // 'auto' | 'light' | 'dark'
+};
+
+const $ = (id) => document.getElementById(id);
+const els = {
+  themeSwitch: $("theme-switch"),
+  wsSelect: $("ws-select"),
+  auditBtn: $("audit-btn"),
+  wsCustomInput: $("ws-custom-input"),
+  wsApplyBtn: $("ws-apply-btn"),
+  refreshProjectBtn: $("refresh-project-btn"),
+  refreshLibraryBtn: $("refresh-library-btn"),
+  mixerBtn: $("mixer-btn"),
+  mainTabProject: $("main-tab-project"),
+  mainTabLibrary: $("main-tab-library"),
+  panelProject: $("panel-project"),
+  panelLibrary: $("panel-library"),
+  unsyncedBanner: $("unsynced-banner"),
+  unsyncedText: $("unsynced-text"),
+  bannerChangesBtn: $("banner-changes-btn"),
+  tabSkills: $("tab-skills"),
+  tabRules: $("tab-rules"),
+  tabAgents: $("tab-agents"),
+  activeSummary: $("active-summary"),
+  activeSearchInput: $("active-search-input"),
+  activeSearchClear: $("active-search-clear"),
+  activeList: $("active-list"),
+  libTabSkills: $("lib-tab-skills"),
+  libTabPlugins: $("lib-tab-plugins"),
+  skillsSearchBar: $("skills-search-bar"),
+  searchInput: $("search-input"),
+  searchClearBtn: $("search-clear-btn"),
+  libraryChips: $("library-chips"),
+  tagChips: $("tag-chips"),
+  mixerPageSelectAll: $("mixer-page-select-all"),
+  mixerSelectedInfo: $("mixer-selected-info"),
+  mixerClearSelBtn: $("mixer-clear-sel-btn"),
+  libraryList: $("library-list"),
+  paginationBar: $("pagination-bar"),
+  paginationInfo: $("pagination-info"),
+  pageSizeSelect: $("page-size-select"),
+  paginationControls: $("pagination-controls"),
+  diffDialog: $("diff-dialog"),
+  diffTitle: $("diff-title"),
+  diffMeta: $("diff-meta"),
+  diffContent: $("diff-content"),
+  diffFooter: $("diff-footer"),
+  changesDialog: $("changes-dialog"),
+  changesBody: $("changes-body"),
+  changesFooter: $("changes-footer"),
+  pluginConfirmDialog: $("plugin-confirm-dialog"),
+  pluginConfirmBody: $("plugin-confirm-body"),
+  pluginConfirmOk: $("plugin-confirm-ok"),
+  tagDialog: $("tag-dialog"),
+  tagDialogTitle: $("tag-dialog-title"),
+  tagDialogSubtitle: $("tag-dialog-subtitle"),
+  tagPresetGrid: $("tag-preset-grid"),
+  tagCustomInput: $("tag-custom-input"),
+  tagCustomAddBtn: $("tag-custom-add-btn"),
+  tagResetBtn: $("tag-reset-btn"),
+  tagSaveBtn: $("tag-save-btn"),
+  auditDialog: $("audit-dialog"),
+  auditBody: $("audit-body"),
+  auditFooter: $("audit-footer"),
+  mixerDialog: $("mixer-dialog"),
+  mixerBody: $("mixer-body"),
+  mixerFooter: $("mixer-footer"),
+  toast: $("toast"),
+};
+
+let toastTimer = null;
+function showToast(msg, isError = false) {
+  els.toast.textContent = msg;
+  els.toast.classList.toggle("error", Boolean(isError));
+  els.toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    els.toast.hidden = true;
+  }, 3600);
+}
+
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function toFileUri(absPath) {
+  const normalized = String(absPath || "").replace(/\\/g, "/");
+  return normalized.startsWith("/")
+    ? `file://${encodeURI(normalized)}`
+    : `file:///${encodeURI(normalized)}`;
+}
+
+async function openFileInHost(absPath) {
+  try {
+    const res = await app.request(
+      {
+        method: "com.google.antigravity/toggle-aux-pane",
+        params: { tabType: "fileView", uri: toFileUri(absPath) },
+      },
+      z.object({ isError: z.boolean().optional() }).passthrough()
+    );
+    if (res?.isError) {
+      showToast(`檔案位置：${absPath}`);
+    }
+  } catch {
+    showToast(`檔案位置：${absPath}`);
+  }
+}
+
+async function callTool(name, args = {}) {
+  const res = await app.callServerTool({ name, arguments: args });
+  const sc = res?.structuredContent;
+  if (res?.isError || sc?.ok === false) {
+    throw new Error(sc?.error || res?.content?.[0]?.text || `Tool ${name} failed`);
+  }
+  return sc;
+}
+
+async function refreshStateAndCatalog(forceRefresh = false, { checkAutoPrompt = false, resetPage = false } = {}) {
+  try {
+    if (resetPage) store.page = 1;
+    const offset = (store.page - 1) * store.pageSize;
+    const [stRes, catRes] = await Promise.all([
+      callTool("dock_get_state", { workspace: store.state?.workspace, forceRefresh }),
+      callTool("dock_search_library", {
+        query: store.query,
+        libraryId: store.libraryId,
+        tag: store.selectedTag,
+        workspace: store.state?.workspace,
+        limit: store.pageSize,
+        offset,
+        forceRefresh,
+      }),
+    ]);
+    store.state = stRes.state;
+    store.catalog = catRes.catalog;
+    const totalPages = Math.max(1, Math.ceil((store.catalog?.totalMatched || 0) / store.pageSize));
+    if (store.page > totalPages) {
+      store.page = totalPages;
+      await searchCatalog({ resetPage: false, scrollTop: false });
+      return;
+    }
+    renderAll();
+    if (checkAutoPrompt) {
+      await maybeAutoOpenPendingChanges();
+    }
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function searchCatalog({ resetPage = false, scrollTop = true } = {}) {
+  try {
+    if (resetPage) store.page = 1;
+    const offset = Math.max(0, (store.page - 1) * store.pageSize);
+    const res = await callTool("dock_search_library", {
+      query: store.query,
+      libraryId: store.libraryId,
+      tag: store.selectedTag,
+      workspace: store.state?.workspace,
+      limit: store.pageSize,
+      offset,
+    });
+    store.catalog = res.catalog;
+    const totalPages = Math.max(1, Math.ceil((store.catalog?.totalMatched || 0) / store.pageSize));
+    if (store.page > totalPages) {
+      store.page = totalPages;
+      const retry = await callTool("dock_search_library", {
+        query: store.query,
+        libraryId: store.libraryId,
+        tag: store.selectedTag,
+        workspace: store.state?.workspace,
+        limit: store.pageSize,
+        offset: (store.page - 1) * store.pageSize,
+      });
+      store.catalog = retry.catalog;
+    }
+    renderLibrarySection();
+    if (scrollTop) {
+      els.libraryList.scrollTop = 0;
+    }
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+function setMainTab(tab) {
+  store.mainTab = tab === "library" ? "library" : "project";
+  els.mainTabProject.setAttribute("aria-selected", String(store.mainTab === "project"));
+  els.mainTabLibrary.setAttribute("aria-selected", String(store.mainTab === "library"));
+  els.panelProject.hidden = store.mainTab !== "project";
+  els.panelLibrary.hidden = store.mainTab !== "library";
+}
+
+function tagClassFor(tag) {
+  const colorKey = store.catalog?.tagColors?.[tag] || "custom";
+  return `tag-pill tag-${colorKey}`;
+}
+
+function renderTagsRowHtml(item, { editable = false } = {}) {
+  const tags = Array.isArray(item.tags) && item.tags.length ? item.tags : ["其他"];
+  const pills = tags
+    .map(
+      (t) =>
+        `<button type="button" class="${tagClassFor(t)}" data-tag-click="${escapeHtml(t)}" title="篩選總庫標籤：${escapeHtml(t)}">#${escapeHtml(t)}</button>`
+    )
+    .join("");
+  const editBtn = editable
+    ? `<button type="button" class="btn btn-xs btn-ghost" style="padding:1px 6px;font-size:10.5px;" data-action="edit-tags" data-skill="${escapeHtml(item.dirName)}" data-tags="${escapeHtml(JSON.stringify(tags))}" data-autotags="${escapeHtml(JSON.stringify(item.autoTags || tags))}" title="編輯或自訂標籤">編輯標籤</button>`
+    : "";
+  return `<div class="tag-row">${pills}${editBtn}</div>`;
+}
+
+function syncBadgeHtml(status, changedCount) {
+  if (status === "synced") return "";
+  if (status === "modified")
+    return `<span class="badge badge-modified">有異動 (${changedCount})</span>`;
+  if (status === "local-only") return `<span class="badge badge-local">僅存於專案</span>`;
+  return `<span class="badge badge-danger">來源已遺失</span>`;
+}
+
+function formatWorkspaceLabel(entry) {
+  const absPath = typeof entry === "string" ? entry : entry.path;
+  const projectLabel = typeof entry === "string" ? "" : entry.label;
+  const clean = String(absPath || "").replace(/\/+$/, "");
+  const parts = clean.split("/");
+  const base = parts[parts.length - 1] || clean;
+  const parent = parts[parts.length - 2] || "";
+  const title = projectLabel || base;
+  return parent ? `${title}  (${parent}/${base})` : title;
+}
+
+function renderWorkspaceHeader() {
+  const st = store.state;
+  if (!st) return;
+
+  const opts = st.candidateWorkspaces || [{ path: st.workspace, label: "" }];
+  els.wsSelect.innerHTML = opts
+    .map((entry) => {
+      const p = typeof entry === "string" ? entry : entry.path;
+      const sel = p === st.workspace ? "selected" : "";
+      return `<option value="${escapeHtml(p)}" title="${escapeHtml(p)}" ${sel}>${escapeHtml(formatWorkspaceLabel(entry))}</option>`;
+    })
+    .join("");
+  els.wsSelect.title = st.workspace;
+  els.wsCustomInput.value = "";
+
+  const pendingCount = st.pendingChangesSummary?.count ?? st.summary.unsyncedSkillsCount ?? 0;
+  if (pendingCount > 0) {
+    els.unsyncedBanner.hidden = false;
+    els.unsyncedText.innerHTML = `偵測到專案有 <strong>${pendingCount} 項異動</strong>（Skills / Rules / Agents），可檢視原始內容與差異並決定是否覆蓋總庫。`;
+  } else {
+    els.unsyncedBanner.hidden = true;
+  }
+}
+
+function matchesActiveSearch(item, q) {
+  if (!q) return true;
+  const hay = [
+    item.name,
+    item.dirName,
+    item.shortDescription,
+    item.summary,
+    item.sourceLabel,
+    item.relPath,
+    item.pluginDir,
+    ...(Array.isArray(item.tags) ? item.tags : []),
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+  return q
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((tok) => hay.includes(tok));
+}
+
+function renderSwitchHtml({
+  kind,
+  scope,
+  sourceKind = "",
+  itemPath = "",
+  dirName = "",
+  pluginDir = "",
+  pluginItemCount = 1,
+  sourceLabel = "",
+  toggleId = "",
+  enabled = true,
+  canToggle = true,
+  labelText = "",
+}) {
+  const checkedAttr = enabled ? "checked" : "";
+  const disabledAttr = canToggle ? "" : "disabled";
+  const labelCls = canToggle ? "sd-switch-label" : "sd-switch-label is-disabled";
+  let title = enabled ? "點擊關閉此項目" : "點擊重新開啟此項目";
+  if (!canToggle) {
+    title =
+      scope === "builtin"
+        ? "系統內建項目，無法關閉"
+        : pluginDir === "skill-dock"
+        ? "Skill Dock 自身不可在此關閉，請至 Customizations 管理"
+        : "此來源不可直接切換";
+  } else if (pluginDir && pluginItemCount > 1) {
+    title = `${enabled ? "停用" : "啟用"}整個外掛「${sourceLabel.replace(/^(專案)?外掛:\s*/, "")}」（共 ${pluginItemCount} 項）`;
+  }
+  const ariaRole = !("switch" in HTMLInputElement.prototype) ? `role="switch"` : "";
+  return `
+    <label class="${labelCls}" title="${escapeHtml(title)}">
+      <input
+        type="checkbox"
+        switch
+        ${ariaRole}
+        class="sd-switch"
+        ${checkedAttr}
+        ${disabledAttr}
+        data-toggle-switch="1"
+        data-kind="${escapeHtml(kind)}"
+        data-scope="${escapeHtml(scope)}"
+        data-source-kind="${escapeHtml(sourceKind)}"
+        data-path="${escapeHtml(itemPath)}"
+        data-dirname="${escapeHtml(dirName)}"
+        data-plugindir="${escapeHtml(pluginDir)}"
+        data-plugincount="${Number(pluginItemCount || 1)}"
+        data-sourcelabel="${escapeHtml(sourceLabel)}"
+        data-toggleid="${escapeHtml(toggleId)}"
+        aria-label="${escapeHtml(labelText || title)}"
+      >
+    </label>
+  `;
+}
+
+function scopeItemsFor(listWs, listGl, listSys = []) {
+  const f = store.activeScopeFilter;
+  const out = [];
+  if (f === "all" || f === "workspace") out.push(...listWs);
+  if (f === "all" || f === "global") out.push(...listGl);
+  if (f === "all" || f === "system") out.push(...listSys);
+  return out;
+}
+
+function renderActiveSection() {
+  const st = store.state;
+  if (!st) return;
+
+  const wsSkills = st.activeSkills || [];
+  const glSkills = st.globalSkills || [];
+  const sysSkills = st.builtinSkills || [];
+  const wsRules = st.activeRules || [];
+  const glRules = st.globalRules || [];
+  const wsAgents = st.activeAgents || [];
+  const glAgents = st.globalAgents || [];
+
+  const scopedSkills = scopeItemsFor(wsSkills, glSkills, sysSkills);
+  const scopedRules = scopeItemsFor(wsRules, glRules, []);
+  const scopedAgents = scopeItemsFor(wsAgents, glAgents, []);
+
+  const enabledSkillsCount = scopedSkills.filter((x) => x.enabled !== false).length;
+  const enabledRulesCount = scopedRules.filter((x) => x.enabled !== false).length;
+  const enabledAgentsCount = scopedAgents.filter((x) => x.enabled !== false).length;
+
+  els.tabSkills.setAttribute("aria-selected", String(store.activeTab === "skills"));
+  els.tabRules.setAttribute("aria-selected", String(store.activeTab === "rules"));
+  els.tabAgents.setAttribute("aria-selected", String(store.activeTab === "agents"));
+  els.tabSkills.textContent = `Skills(${enabledSkillsCount})`;
+  els.tabRules.textContent = `Rules(${enabledRulesCount})`;
+  els.tabAgents.textContent = `Agents(${enabledAgentsCount})`;
+
+  // Total effective token pill pinned at bottom-right of Current Project panel
+  const scopedEnabledTokens = [...scopedSkills, ...scopedRules, ...scopedAgents]
+    .filter((x) => x.enabled !== false && !x.isBuiltin)
+    .reduce((acc, x) => acc + (x.tokensEst || 0), 0);
+  els.activeSummary.textContent =
+    store.activeScopeFilter === "system"
+      ? "總使用 0 tok (免計費)"
+      : `總使用 ~${scopedEnabledTokens.toLocaleString()} tok`;
+
+  for (const btn of document.querySelectorAll("[data-scope-filter]")) {
+    btn.classList.toggle("active", btn.dataset.scopeFilter === store.activeScopeFilter);
+  }
+
+  const q = store.activeQuery.trim().toLowerCase();
+  els.activeSearchClear.hidden = !q;
+
+  if (store.activeTab === "skills") {
+    const filtered = scopedSkills.filter((x) => matchesActiveSearch(x, q));
+    if (!filtered.length) {
+      els.activeList.innerHTML = q
+        ? `<div class="empty-state">找不到符合「${escapeHtml(store.activeQuery)}」的已掛載 Skill。</div>`
+        : `<div class="empty-state">目前篩選範圍下無已掛載 Skill。</div>`;
+      return;
+    }
+
+    els.activeList.innerHTML = filtered
+      .map((sk) => {
+        const isEnabled = sk.enabled !== false;
+        const isWs = sk.scope === "workspace";
+        const isSys = sk.scope === "builtin" || sk.isBuiltin;
+        const cardCls = !isEnabled
+          ? "item-card item-card-disabled"
+          : isWs
+          ? "item-card"
+          : "item-card item-card-readonly";
+        const scopeBadge = isWs
+          ? `<span class="badge badge-scope-project">專案</span>`
+          : isSys
+          ? `<span class="badge badge-scope-system">系統</span>`
+          : `<span class="badge badge-readonly">全域</span>`;
+        const srcBadge =
+          !isSys && sk.sourceLabel
+            ? `<span class="badge badge-local">${escapeHtml(sk.sourceLabel)}</span>`
+            : "";
+        const isStandaloneWs = isWs && sk.sourceKind !== "workspace-plugin";
+        const statusBadge = isEnabled && isStandaloneWs ? syncBadgeHtml(sk.syncStatus, sk.changedFileCount) : "";
+        const disabledBadge = !isEnabled ? `<span class="badge badge-neutral">已關閉</span>` : "";
+        const diffBtn =
+          isEnabled && isStandaloneWs && sk.syncStatus !== "synced"
+            ? `<button type="button" class="btn btn-xs btn-warning" data-action="diff-skill" data-skill="${escapeHtml(sk.dirName)}">差異</button>`
+            : "";
+        const tokenText = isSys ? `0 tok (免計費)` : `~${sk.tokensEst} tok`;
+        const switchHtml = renderSwitchHtml({
+          kind: "skill",
+          scope: isSys ? "builtin" : isWs ? "workspace" : "global",
+          sourceKind: sk.sourceKind || "",
+          itemPath: sk.path,
+          dirName: sk.dirName,
+          pluginDir: sk.pluginDir || "",
+          pluginItemCount: sk.pluginItemCount || 1,
+          sourceLabel: sk.sourceLabel || "",
+          toggleId: sk.toggleId || "",
+          enabled: isEnabled,
+          canToggle: sk.canToggle !== false,
+          labelText: `切換 ${sk.name}`,
+        });
+
+        return `
+          <div class="${cardCls}">
+            <div class="item-top">
+              <div class="item-name-group">
+                <span class="item-name">${escapeHtml(sk.name)}</span>
+                ${scopeBadge}
+                ${srcBadge}
+                ${statusBadge}
+                ${disabledBadge}
+              </div>
+              <div class="item-actions">
+                ${diffBtn}
+                <button type="button" class="btn btn-xs btn-ghost" data-action="open-file" data-path="${escapeHtml(sk.skillMdPath)}" title="在側欄開啟 SKILL.md（全域項目編輯後直接儲存於原檔）">檢視</button>
+                ${switchHtml}
+              </div>
+            </div>
+            <div class="item-desc">${escapeHtml(sk.shortDescription || "(無描述)")}</div>
+            <div class="item-footer">
+              <div class="item-footer-left">
+                ${renderTagsRowHtml(sk, { editable: isStandaloneWs && isEnabled })}
+              </div>
+              <span class="item-token">${tokenText}</span>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+  } else if (store.activeTab === "rules") {
+    const filtered = scopedRules.filter((x) => matchesActiveSearch(x, q));
+    if (!filtered.length) {
+      els.activeList.innerHTML = q
+        ? `<div class="empty-state">找不到符合「${escapeHtml(store.activeQuery)}」的已掛載 Rule。</div>`
+        : store.activeScopeFilter === "system"
+        ? `<div class="empty-state">系統內建無獨立 Rule 檔案。</div>`
+        : `<div class="empty-state">目前篩選範圍下無已掛載 Rule。</div>`;
+      return;
+    }
+
+    els.activeList.innerHTML = filtered
+      .map((r) => {
+        const isEnabled = r.enabled !== false;
+        const isWs = r.scope === "workspace";
+        const cardCls = !isEnabled
+          ? "item-card item-card-disabled"
+          : isWs
+          ? "item-card"
+          : "item-card item-card-readonly";
+        const scopeBadge = isWs
+          ? `<span class="badge badge-scope-project">專案</span>`
+          : `<span class="badge badge-readonly">全域</span>`;
+        const srcBadge =
+          r.sourceLabel ? `<span class="badge badge-local">${escapeHtml(r.sourceLabel)}</span>` : "";
+        const capBadge = r.over24KbCap ? `<span class="badge badge-danger">超過 24KB</span>` : "";
+        const disabledBadge = !isEnabled ? `<span class="badge badge-neutral">已關閉</span>` : "";
+        const switchHtml = renderSwitchHtml({
+          kind: "rule",
+          scope: isWs ? "workspace" : "global",
+          sourceKind: r.sourceKind || "",
+          itemPath: r.path,
+          dirName: r.name,
+          pluginDir: r.pluginDir || "",
+          pluginItemCount: r.pluginItemCount || 1,
+          sourceLabel: r.sourceLabel || "",
+          toggleId: r.toggleId || "",
+          enabled: isEnabled,
+          canToggle: r.canToggle !== false,
+          labelText: `切換 ${r.name}`,
+        });
+
+        return `
+          <div class="${cardCls}">
+            <div class="item-top">
+              <div class="item-name-group">
+                <span class="item-name">${escapeHtml(r.name)}</span>
+                ${scopeBadge}
+                ${srcBadge}
+                ${disabledBadge}
+                ${capBadge}
+              </div>
+              <div class="item-actions">
+                <button type="button" class="btn btn-xs btn-ghost" data-action="open-file" data-path="${escapeHtml(r.path)}" title="在側欄開啟規則檔（全域項目編輯後直接儲存於原檔）">檢視</button>
+                ${switchHtml}
+              </div>
+            </div>
+            <div class="item-desc">${escapeHtml(r.summary || "(空白檔案)")}</div>
+            <div class="item-footer">
+              <div class="item-footer-left">
+                <div class="item-meta"><span>${(r.bytes || 0).toLocaleString()} bytes</span></div>
+              </div>
+              <span class="item-token">~${r.tokensEst} tok</span>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+  } else {
+    const filtered = scopedAgents.filter((x) => matchesActiveSearch(x, q));
+    if (!filtered.length) {
+      els.activeList.innerHTML = q
+        ? `<div class="empty-state">找不到符合「${escapeHtml(store.activeQuery)}」的已掛載 Agent。</div>`
+        : store.activeScopeFilter === "system"
+        ? `<div class="empty-state">系統內建無獨立自訂 Agent 檔案。</div>`
+        : `<div class="empty-state">目前篩選範圍下無已掛載 Agent。</div>`;
+      return;
+    }
+
+    els.activeList.innerHTML = filtered
+      .map((ag) => {
+        const isEnabled = ag.enabled !== false;
+        const isWs = ag.scope === "workspace";
+        const cardCls = !isEnabled
+          ? "item-card item-card-disabled"
+          : isWs
+          ? "item-card"
+          : "item-card item-card-readonly";
+        const scopeBadge = isWs
+          ? `<span class="badge badge-scope-project">專案</span>`
+          : `<span class="badge badge-readonly">全域</span>`;
+        const srcBadge =
+          ag.sourceLabel ? `<span class="badge badge-local">${escapeHtml(ag.sourceLabel)}</span>` : "";
+        const disabledBadge = !isEnabled ? `<span class="badge badge-neutral">已關閉</span>` : "";
+        const switchHtml = renderSwitchHtml({
+          kind: "agent",
+          scope: isWs ? "workspace" : "global",
+          sourceKind: ag.sourceKind || "",
+          itemPath: ag.path,
+          dirName: ag.name,
+          pluginDir: ag.pluginDir || "",
+          pluginItemCount: ag.pluginItemCount || 1,
+          sourceLabel: ag.sourceLabel || "",
+          toggleId: ag.toggleId || "",
+          enabled: isEnabled,
+          canToggle: ag.canToggle !== false,
+          labelText: `切換 ${ag.name}`,
+        });
+
+        return `
+          <div class="${cardCls}">
+            <div class="item-top">
+              <div class="item-name-group">
+                <span class="item-name">${escapeHtml(ag.name)}</span>
+                ${scopeBadge}
+                ${srcBadge}
+                ${disabledBadge}
+              </div>
+              <div class="item-actions">
+                <button type="button" class="btn btn-xs btn-ghost" data-action="open-file" data-path="${escapeHtml(ag.path)}" title="在側欄開啟 Agent 檔（全域項目編輯後直接儲存於原檔）">檢視</button>
+                ${switchHtml}
+              </div>
+            </div>
+            <div class="item-desc">${escapeHtml(ag.shortDescription || "(無描述)")}</div>
+            <div class="item-footer">
+              <div class="item-footer-left">
+                <div class="item-meta"><span>${escapeHtml(ag.relPath || "")}</span></div>
+              </div>
+              <span class="item-token">~${ag.tokensEst} tok</span>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+  }
+}
+
+function buildPageNumbers(current, total) {
+  if (total <= 7) {
+    return Array.from({ length: total }, (_, i) => i + 1);
+  }
+  const pages = [1];
+  const start = Math.max(2, current - 1);
+  const end = Math.min(total - 1, current + 1);
+  if (start > 2) pages.push("…");
+  for (let p = start; p <= end; p++) pages.push(p);
+  if (end < total - 1) pages.push("…");
+  pages.push(total);
+  return pages;
+}
+
+function renderPagination(totalMatched) {
+  if (store.libraryTab !== "skills" || totalMatched <= 0) {
+    els.paginationBar.hidden = true;
+    return;
+  }
+
+  const totalPages = Math.max(1, Math.ceil(totalMatched / store.pageSize));
+  const cur = Math.min(Math.max(1, store.page), totalPages);
+  store.page = cur;
+
+  els.paginationBar.hidden = false;
+  els.pageSizeSelect.value = String(store.pageSize);
+  els.paginationInfo.textContent = `第 ${cur} / ${totalPages} 頁 · 共 ${totalMatched.toLocaleString()} 筆`;
+
+  const nums = buildPageNumbers(cur, totalPages);
+  const parts = [
+    `<button type="button" class="page-btn" data-page="${cur - 1}" ${cur <= 1 ? "disabled" : ""} aria-label="上一頁">上一頁</button>`,
+  ];
+  for (const n of nums) {
+    if (n === "…") {
+      parts.push(`<span class="page-ellipsis" aria-hidden="true">…</span>`);
+    } else {
+      const isCur = n === cur;
+      parts.push(
+        `<button type="button" class="page-btn ${isCur ? "active" : ""}" data-page="${n}" ${isCur ? 'aria-current="page"' : ""}>${n}</button>`
+      );
+    }
+  }
+  parts.push(
+    `<button type="button" class="page-btn" data-page="${cur + 1}" ${cur >= totalPages ? "disabled" : ""} aria-label="下一頁">下一頁</button>`
+  );
+  els.paginationControls.innerHTML = parts.join("");
+}
+
+function updateMixerSelectionUi() {
+  const selCount = store.mixerSelected.size;
+  els.mixerBtn.textContent = selCount > 0 ? `Skill Mixer (${selCount})` : "Skill Mixer";
+  els.mixerClearSelBtn.hidden = selCount === 0;
+  els.mixerSelectedInfo.textContent =
+    selCount > 0
+      ? `已選取 ${selCount} 個 Skill（跨頁保留），點右上「Skill Mixer」即可分析重複與合併`
+      : "可跨頁勾選多個 Skill，或直接點右上「Skill Mixer」分析總庫";
+
+  const pageItems = store.catalog?.items || [];
+  if (!pageItems.length) {
+    els.mixerPageSelectAll.checked = false;
+    els.mixerPageSelectAll.indeterminate = false;
+    return;
+  }
+  const checkedOnPage = pageItems.filter((it) => store.mixerSelected.has(it.dirName)).length;
+  els.mixerPageSelectAll.checked = checkedOnPage === pageItems.length;
+  els.mixerPageSelectAll.indeterminate = checkedOnPage > 0 && checkedOnPage < pageItems.length;
+}
+
+function renderLibrarySection() {
+  const st = store.state;
+  const cat = store.catalog;
+  if (!st || !cat) return;
+
+  const pluginCatalog = st.pluginCatalog || [];
+  els.libTabSkills.setAttribute("aria-selected", String(store.libraryTab === "skills"));
+  els.libTabPlugins.setAttribute("aria-selected", String(store.libraryTab === "plugins"));
+  els.libTabSkills.textContent = `Skills(${cat.totalInLibraries})`;
+  els.libTabPlugins.textContent = `外掛套件(${pluginCatalog.length})`;
+  updateMixerSelectionUi();
+
+  if (store.libraryTab === "plugins") {
+    els.skillsSearchBar.hidden = true;
+    els.paginationBar.hidden = true;
+
+    if (!pluginCatalog.length) {
+      els.libraryList.innerHTML = `<div class="empty-state">外掛總庫（~/.skill-dock/plugin-library/）目前尚無外掛套件。</div>`;
+      return;
+    }
+
+    els.libraryList.innerHTML = pluginCatalog
+      .map((pl) => {
+        const mcpBadge = pl.hasMcp
+          ? `<span class="badge badge-local">含 MCP (${escapeHtml((pl.mcpServers || []).join(", "))})</span>`
+          : "";
+        const countParts = [];
+        if (pl.skillsCount) countParts.push(`${pl.skillsCount} Skills`);
+        if (pl.rulesCount) countParts.push(`${pl.rulesCount} Rules`);
+        if (pl.agentsCount) countParts.push(`${pl.agentsCount} Agents`);
+        const preview = (pl.skillsPreview || []).length
+          ? `包含：${pl.skillsPreview.join("、")}${pl.skillsCount > pl.skillsPreview.length ? " 等" : ""}`
+          : "";
+        const actionArea = pl.isMountedInWorkspace
+          ? `<span class="badge badge-synced">${pl.isEnabledInWorkspace ? "本專案已掛載" : "本專案已停用"}</span>
+             <button type="button" class="btn btn-xs btn-danger" data-action="unmount-plugin" data-plugin="${escapeHtml(pl.dirName)}">卸載</button>`
+          : `<button type="button" class="btn btn-xs btn-primary" data-action="mount-plugin" data-plugin="${escapeHtml(pl.dirName)}">+ 掛載至本專案</button>`;
+
+        return `
+          <div class="item-card">
+            <div class="item-top">
+              <div class="item-name-group">
+                <span class="item-name">${escapeHtml(pl.displayName)}</span>
+                ${mcpBadge}
+                <span class="badge badge-neutral">${escapeHtml(countParts.join(" · ") || "外掛")}</span>
+              </div>
+              <div class="item-actions">${actionArea}</div>
+            </div>
+            <div class="item-desc">${escapeHtml(pl.description || preview || "(無描述)")}</div>
+            <div class="item-footer">
+              <div class="item-footer-left">
+                ${preview ? `<div class="item-meta"><span>${escapeHtml(preview)}</span></div>` : ""}
+              </div>
+              <span class="item-token">~${pl.tokensEst} tok</span>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+    return;
+  }
+
+  els.skillsSearchBar.hidden = false;
+  const enabledLibs = (st.libraries || []).filter((l) => l.enabled);
+  const chipAllActive = store.libraryId === "" ? "active" : "";
+  els.libraryChips.innerHTML =
+    `<button type="button" class="chip ${chipAllActive}" data-lib-filter="">全部總庫 (${cat.totalInLibraries})</button>` +
+    enabledLibs
+      .map((l) => {
+        const active = store.libraryId === l.id ? "active" : "";
+        return `<button type="button" class="chip ${active}" data-lib-filter="${escapeHtml(l.id)}">${escapeHtml(l.name)}</button>`;
+      })
+      .join("");
+
+  const tagCounts = cat.tagCounts || [];
+  const allTagActive = store.selectedTag === "" ? "active" : "";
+  els.tagChips.innerHTML =
+    `<button type="button" class="tag-chip ${allTagActive}" data-tag-filter="">全部標籤</button>` +
+    tagCounts
+      .map((tc) => {
+        const active = store.selectedTag === tc.tag ? "active" : "";
+        return `<button type="button" class="tag-chip ${active}" data-tag-filter="${escapeHtml(tc.tag)}">#${escapeHtml(tc.tag)} <span>${tc.count}</span></button>`;
+      })
+      .join("");
+
+  if (!cat.items.length) {
+    els.libraryList.innerHTML =
+      cat.totalInLibraries === 0
+        ? `<div class="empty-state"><strong>總庫目前為空</strong><br>請將您的 Skill 資料夾（每個資料夾內含 <code>SKILL.md</code>）放入 <code>~/.skill-dock/library/</code>，完成後點擊右上角「重新整理」即可開始搜尋與按需掛載。</div>`
+        : `<div class="empty-state">找不到符合條件的總庫 Skill，請嘗試不同關鍵字或切換標籤。</div>`;
+    renderPagination(0);
+    return;
+  }
+
+  els.libraryList.innerHTML = cat.items
+    .map((it) => {
+      const comps = (it.companions || [])
+        .map((c) => `<span class="badge badge-neutral">${escapeHtml(c)}/</span>`)
+        .join("");
+      const actionBtn = it.isEnabledInWorkspace
+        ? `<span class="badge badge-synced">已啟用</span>`
+        : `<button type="button" class="btn btn-xs btn-primary" data-action="enable-skill" data-skill="${escapeHtml(it.dirName)}" data-lib="${escapeHtml(it.libraryId)}">+ 啟用至專案</button>`;
+      const alsoText = it.alsoIn?.length ? `（另見於 ${it.alsoIn.join("、")}）` : "";
+      const scoreHtml =
+        store.query && it.score
+          ? `<span class="badge badge-local">相關度 ${it.score}</span>`
+          : "";
+      const isSelected = store.mixerSelected.has(it.dirName);
+
+      return `
+        <div class="item-card library-card-deferred ${isSelected ? "item-card-selected" : ""}">
+          <div class="item-top">
+            <div class="item-name-group">
+              <input type="checkbox" class="lib-select-chk" data-mixer-select="${escapeHtml(it.dirName)}" ${isSelected ? "checked" : ""} aria-label="選取 ${escapeHtml(it.name)} 加入 Skill Mixer">
+              <span class="item-name">${escapeHtml(it.name)}</span>
+              ${comps}
+              ${it.manualOnly ? `<span class="badge badge-neutral">手動</span>` : ""}
+            </div>
+            <div class="item-actions">
+              <button type="button" class="btn btn-xs btn-ghost" data-action="open-file" data-path="${escapeHtml(it.skillMdPath)}" title="預覽總庫 SKILL.md">預覽</button>
+              ${actionBtn}
+            </div>
+          </div>
+          <div class="item-desc">${escapeHtml(it.shortDescription || "(無描述)")}</div>
+          <div class="item-footer">
+            <div class="item-footer-left">
+              ${renderTagsRowHtml(it, { editable: true })}
+              <div class="item-meta">
+                ${scoreHtml}
+                <span>${escapeHtml(it.libraryName)}${escapeHtml(alsoText)}</span>
+              </div>
+            </div>
+            <span class="item-token">~${it.tokensEst} tok</span>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+
+  renderPagination(cat.totalMatched);
+}
+
+function renderAll() {
+  setMainTab(store.mainTab);
+  renderWorkspaceHeader();
+  renderActiveSection();
+  renderLibrarySection();
+}
+
+function formatPatchHtml(patchText) {
+  return escapeHtml(patchText || "")
+    .split("\n")
+    .map((ln) => {
+      if (ln.startsWith("+") && !ln.startsWith("+++")) return `<span class="diff-line-add">${ln}</span>`;
+      if (ln.startsWith("-") && !ln.startsWith("---")) return `<span class="diff-line-del">${ln}</span>`;
+      if (ln.startsWith("@@")) return `<span class="diff-line-hunk">${ln}</span>`;
+      return `<span>${ln}</span>\n`;
+    })
+    .join("");
+}
+
+function openDiffDialog(diff) {
+  store.currentDiff = diff;
+  els.diffTitle.textContent = `差異比對與覆蓋總庫：${diff.skillName}`;
+  const libInfo = diff.libraryPath
+    ? `總庫原始路徑：<code>${escapeHtml(diff.libraryPath)}</code>`
+    : `此 Skill 目前<strong>僅存在於專案中</strong>，尚未收錄至總庫。`;
+
+  els.diffMeta.innerHTML = `
+    <div style="font-size:12px;color:var(--sd-text-muted);display:flex;flex-direction:column;gap:4px;">
+      <div>專案路徑：<code>${escapeHtml(diff.workspacePath)}</code></div>
+      <div>${libInfo}</div>
+    </div>
+  `;
+
+  if (!diff.changes.length && diff.libraryPath) {
+    els.diffContent.innerHTML = `<div class="empty-state">專案內容與總庫原始檔完全一致（0 個檔案差異）。</div>`;
+  } else {
+    els.diffContent.innerHTML = diff.changes
+      .map((ch) => {
+        const badgeCls =
+          ch.status === "added" ? "badge-synced" : ch.status === "deleted" ? "badge-danger" : "badge-modified";
+        return `
+          <div class="diff-file">
+            <div class="diff-file-head">
+              <span>${escapeHtml(ch.file)}</span>
+              <span class="badge ${badgeCls}">${escapeHtml(ch.status)}</span>
+            </div>
+            <pre class="diff-pre">${formatPatchHtml(ch.patch)}</pre>
+          </div>
+        `;
+      })
+      .join("");
+  }
+
+  const syncLabel = diff.libraryPath ? "覆蓋總庫原始檔" : "新增至總庫";
+  const syncAndDelLabel = diff.libraryPath ? "覆蓋總庫並移除專案版" : "新增至總庫並移除專案版";
+
+  els.diffFooter.innerHTML = `
+    <button type="button" class="btn btn-danger" data-diff-action="delete_only">刪除專案副本</button>
+    <span class="spacer"></span>
+    <button type="button" class="btn" data-diff-action="cancel" autofocus>保留專案不覆蓋</button>
+    ${
+      diff.hasDifferences
+        ? `<button type="button" class="btn btn-success" data-diff-action="sync_only">${syncLabel}</button>
+           <button type="button" class="btn btn-primary" data-diff-action="sync_and_remove">${syncAndDelLabel}</button>`
+        : ""
+    }
+  `;
+
+  els.diffDialog.returnValue = "";
+  els.diffDialog.showModal();
+}
+
+async function openPendingChangesDialog({ pendingSwitchTo = null } = {}) {
+  if (!store.state?.workspace) return;
+  try {
+    const res = await callTool("dock_get_pending_changes", { workspace: store.state.workspace });
+    const pending = res.pending;
+    store.currentPendingChanges = pending;
+    store.pendingWorkspaceSwitch = pendingSwitchTo;
+    store.changeDecisions.clear();
+
+    if (!pending.items.length) {
+      if (pendingSwitchTo) {
+        await performWorkspaceSwitch(pendingSwitchTo);
+      } else {
+        showToast("目前專案沒有尚未同步的異動項目。");
+      }
+      return;
+    }
+
+    const headerNotice = pendingSwitchTo
+      ? `<div style="font-size:12px;color:var(--sd-text-muted);">切換專案前偵測到 <strong>${pending.items.length} 項異動</strong>（以下列示「原始內容 vs 本次異動內容」）。全域屬性項目編輯後已直接存於全域原始檔，不在此覆蓋清單。</div>`
+      : `<div style="font-size:12px;color:var(--sd-text-muted);">偵測到專案有 <strong>${pending.items.length} 項異動</strong>（以下列示「原始內容 vs 本次異動內容」），請選擇是否覆蓋總庫原始檔。全域屬性項目編輯後會直接保存在全域原始檔。</div>`;
+
+    const kindLabel = (k) => (k === "skill" ? "Skill" : k === "rule" ? "Rule" : "Agent");
+
+    els.changesBody.innerHTML =
+      headerNotice +
+      pending.items
+        .map((item, idx) => {
+          const defaultAct = "overwrite_library";
+          store.changeDecisions.set(item.id, { kind: item.kind, name: item.name, action: defaultAct });
+          const statusText =
+            item.status === "local-only"
+              ? "專案新建（尚未收錄總庫）"
+              : item.hasLibraryOriginal
+              ? "與總庫原始檔不同"
+              : "與工作階段原始內容不同";
+          const diffHtml = (item.changes || [])
+            .map(
+              (ch) => `
+              <div class="diff-file">
+                <div class="diff-file-head">
+                  <span>${escapeHtml(ch.file)}</span>
+                  <span class="badge badge-modified">${escapeHtml(ch.status)}</span>
+                </div>
+                <pre class="diff-pre">${formatPatchHtml(ch.patch)}</pre>
+              </div>
+            `
+            )
+            .join("");
+
+          return `
+            <div class="change-card">
+              <div class="change-card-head">
+                <div class="item-name-group">
+                  <span class="badge badge-scope-project">${kindLabel(item.kind)}</span>
+                  <span class="item-name">${escapeHtml(item.displayName || item.name)}</span>
+                  <span class="badge badge-modified">${statusText}</span>
+                </div>
+                <select class="select-sm" data-change-select="${escapeHtml(item.id)}" aria-label="${escapeHtml(item.name)} 異動處理">
+                  <option value="overwrite_library" selected>覆蓋總庫原始檔（保留專案版）</option>
+                  <option value="overwrite_and_remove">覆蓋總庫並移除專案副本</option>
+                  ${
+                    item.hasLibraryOriginal || item.status === "modified-local"
+                      ? `<option value="revert_to_original">還原為原始內容</option>`
+                      : ""
+                  }
+                  <option value="keep_project">不覆蓋總庫，保留專案現狀</option>
+                </select>
+              </div>
+              <div class="item-meta">
+                <span>專案：${escapeHtml(item.workspacePath)}</span>
+                ${item.libraryPath ? `<span>· 總庫：${escapeHtml(item.libraryPath)}</span>` : ""}
+              </div>
+              <details class="change-diff-details" ${idx === 0 ? "open" : ""}>
+                <summary>檢視本次異動內容與原始內容對照（${item.changesCount} 檔）</summary>
+                <div style="display:flex;flex-direction:column;gap:6px;margin-top:6px;">${diffHtml}</div>
+              </details>
+            </div>
+          `;
+        })
+        .join("");
+
+    els.changesFooter.innerHTML = `
+      <button type="button" class="btn btn-xs" data-changes-action="dismiss">${pendingSwitchTo ? "略過並切換專案" : "暫時略過"}</button>
+      <span class="spacer"></span>
+      <form method="dialog"><button type="submit" class="btn" autofocus>取消</button></form>
+      <button type="button" class="btn btn-primary" data-changes-action="apply">${pendingSwitchTo ? "套用並切換專案" : "套用所選處理"}</button>
+    `;
+
+    els.changesDialog.returnValue = "";
+    els.changesDialog.showModal();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function maybeAutoOpenPendingChanges() {
+  const summary = store.state?.pendingChangesSummary;
+  if (!summary || summary.count <= 0 || summary.dismissed) return;
+  if (!summary.fingerprint || summary.fingerprint === store.autoPromptedFingerprint) return;
+  if (els.changesDialog.open || els.auditDialog.open || els.diffDialog.open) return;
+  store.autoPromptedFingerprint = summary.fingerprint;
+  await openPendingChangesDialog({ pendingSwitchTo: null });
+}
+
+async function performWorkspaceSwitch(targetWs) {
+  const res = await callTool("dock_get_state", { workspace: targetWs, forceRefresh: true });
+  store.state = res.state;
+  store.activeQuery = "";
+  els.activeSearchInput.value = "";
+  await searchCatalog({ resetPage: true, scrollTop: true });
+  renderAll();
+  showToast(`已切換專案：${res.state.workspace}`);
+  await maybeAutoOpenPendingChanges();
+}
+
+async function requestWorkspaceSwitch(targetWs) {
+  if (!targetWs || targetWs === store.state?.workspace) return;
+  const pendingCount = store.state?.pendingChangesSummary?.count ?? 0;
+  if (pendingCount > 0) {
+    await openPendingChangesDialog({ pendingSwitchTo: targetWs });
+  } else {
+    await performWorkspaceSwitch(targetWs);
+  }
+}
+
+async function executeToggleSwitch(checkboxEl, payload) {
+  try {
+    checkboxEl.disabled = true;
+    const res = await callTool("dock_toggle_item", {
+      workspace: store.state?.workspace,
+      ...payload,
+    });
+    store.state = res.state;
+    await searchCatalog({ resetPage: false, scrollTop: false });
+    renderAll();
+    const stateLabel = payload.enable ? "已開啟" : "已關閉";
+    showToast(
+      res.toggled === "plugin" || res.toggled === "workspace-plugin"
+        ? `${stateLabel}外掛：${payload.sourceLabel.replace(/^(專案)?外掛:\s*/, "") || payload.pluginDir}`
+        : `${stateLabel}：${payload.dirName || payload.toggleId}`
+    );
+  } catch (err) {
+    checkboxEl.checked = !payload.enable;
+    checkboxEl.disabled = false;
+    showToast(err.message, true);
+  }
+}
+
+function openAuditDialog(audit) {
+  store.currentAudit = audit;
+  const s = audit.summary;
+  const caps = app.getHostCapabilities() || {};
+  const canSendMessage = Boolean(caps.message);
+  const canUpdateContext = Boolean(caps.updateModelContext);
+
+  const findingsHtml = audit.findings.length
+    ? audit.findings
+        .map((f) => {
+          const sevCls = f.severity === "high" ? "badge-danger" : f.severity === "medium" ? "badge-modified" : "badge-local";
+          const sevLbl = f.severity === "high" ? "高" : f.severity === "medium" ? "中" : "建議";
+          return `
+            <div class="audit-finding sev-${escapeHtml(f.severity)}">
+              <div class="item-top">
+                <div class="item-name-group">
+                  <span class="badge ${sevCls}">${sevLbl}</span>
+                  <span class="item-name">${escapeHtml(f.target)}</span>
+                </div>
+                ${
+                  f.path
+                    ? `<button type="button" class="btn btn-xs btn-ghost" data-action="open-file" data-path="${escapeHtml(f.path)}">檢視檔案</button>`
+                    : ""
+                }
+              </div>
+              <div style="font-weight:600;font-size:12px;">${escapeHtml(f.title)}</div>
+              <div style="font-size:11.5px;color:var(--sd-text-muted);">${escapeHtml(f.detail)}</div>
+            </div>
+          `;
+        })
+        .join("")
+    : `<div class="empty-state">本地靜態預檢無明顯紅燈，仍可傳送給左側 Antigravity 進行深層語意重疊與矛盾審查。</div>`;
+
+  const surfaceHint = !canSendMessage
+    ? `<div class="unsynced-banner" style="padding:7px 10px;"><div>目前為側邊欄全頁模式（未連結特定對話）。請從右側輔助面板 <strong>+ → Skill Dock</strong> 開啟即可直接傳送至左側對話，或點下方「複製優化指令」手動貼入對話框。</div></div>`
+    : "";
+
+  els.auditBody.innerHTML = `
+    <div style="font-size:12px;color:var(--sd-text-muted);">專案：<code>${escapeHtml(s.workspace)}</code></div>
+    ${surfaceHint}
+    <div class="audit-kpi-grid">
+      <div class="audit-kpi"><span class="audit-kpi-label">Skills (專+全)</span><span class="audit-kpi-val">${s.skillsCount}+${s.globalSkillsCount || 0}</span></div>
+      <div class="audit-kpi"><span class="audit-kpi-label">Rules (專+全)</span><span class="audit-kpi-val">${s.rulesCount}+${s.globalRulesCount || 0}</span></div>
+      <div class="audit-kpi"><span class="audit-kpi-label">Agents (專+全)</span><span class="audit-kpi-val">${s.agentsCount}+${s.globalAgentsCount || 0}</span></div>
+      <div class="audit-kpi"><span class="audit-kpi-label">估算 Token</span><span class="audit-kpi-val">~${s.totalTokensEst.toLocaleString()}</span></div>
+      <div class="audit-kpi"><span class="audit-kpi-label">預檢疑點</span><span class="audit-kpi-val">${s.findingsCount}</span></div>
+    </div>
+    <div style="font-weight:700;font-size:12px;">本地靜態預檢結果（含跨層級專案↔全域重複檢查）</div>
+    <div class="clean-card-stack">${findingsHtml}</div>
+    <details>
+      <summary style="cursor:pointer;font-size:12px;font-weight:600;color:var(--sd-text-muted);">預覽將傳送給 Antigravity 的精煉優化指令</summary>
+      <pre class="audit-prompt-preview">${escapeHtml(audit.prompt)}</pre>
+    </details>
+  `;
+
+  const totalAssets =
+    s.skillsCount + s.rulesCount + s.agentsCount +
+    (s.globalSkillsCount || 0) + (s.globalRulesCount || 0) + (s.globalAgentsCount || 0);
+  const emptyDisabled = totalAssets === 0 ? "disabled" : "";
+  els.auditFooter.innerHTML = `
+    <button type="button" class="btn btn-xs" data-audit-action="copy" ${emptyDisabled}>複製優化指令</button>
+    ${
+      canUpdateContext
+        ? `<button type="button" class="btn btn-xs" data-audit-action="attach" ${emptyDisabled}>附加至輸入框</button>`
+        : ""
+    }
+    <span class="spacer"></span>
+    <form method="dialog"><button type="submit" class="btn" autofocus>關閉</button></form>
+    ${
+      canSendMessage
+        ? `<button type="button" class="btn btn-primary" data-audit-action="send" ${emptyDisabled}>傳送至左側對話執行優化</button>`
+        : ""
+    }
+  `;
+
+  els.auditDialog.returnValue = "";
+  els.auditDialog.showModal();
+}
+
+async function loadAndRenderMixer(mode, { openModal = false } = {}) {
+  const safeMode = mode === "selected" ? "selected" : "all";
+  store.mixerMode = safeMode;
+  const selCount = store.mixerSelected.size;
+  const libTotal = store.catalog?.totalInLibraries ?? store.state?.summary?.libraryTotalSkills ?? 0;
+
+  try {
+    els.mixerBtn.disabled = true;
+    const res = await callTool("dock_prepare_skill_mixer", {
+      mode: safeMode,
+      selectedSkills: Array.from(store.mixerSelected),
+    });
+    const mixer = res.mixer;
+    store.currentMixer = mixer;
+    const s = mixer.summary;
+    const caps = app.getHostCapabilities() || {};
+    const canSendMessage = Boolean(caps.message);
+    const canUpdateContext = Boolean(caps.updateModelContext);
+
+    const modeBar = `
+      <div class="mixer-mode-bar" role="group" aria-label="選擇 Skill Mixer 分析範圍">
+        <button type="button" class="chip ${safeMode === "selected" ? "active" : ""}" data-mixer-mode="selected">已選取 (${selCount})</button>
+        <button type="button" class="chip ${safeMode === "all" ? "active" : ""}" data-mixer-mode="all">總庫 (${libTotal})</button>
+      </div>
+    `;
+
+    const surfaceHint = !canSendMessage
+      ? `<div class="unsynced-banner" style="padding:7px 10px;"><div>目前為側邊欄全頁模式（未連結特定對話）。請從右側輔助面板 <strong>+ → Skill Dock</strong> 開啟即可直接傳送至左側對話，或點下方「複製分析指令」貼入對話框。</div></div>`
+      : "";
+
+    let detailHtml = "";
+    if (mixer.analyzedCount === 0) {
+      detailHtml = `<div class="empty-state">尚未選取任何 Skill。請切換為「總庫」，或關閉視窗先勾選您想合併比較的 Skills。</div>`;
+    } else {
+      const clustersHtml = mixer.clusters.length
+        ? mixer.clusters
+            .slice(0, 12)
+            .map((c, idx) => {
+              const sevCls = c.severity === "high" ? "badge-danger" : c.severity === "medium" ? "badge-modified" : "badge-local";
+              const sevLbl = c.severity === "high" ? "高重複" : c.severity === "medium" ? "中重疊" : "疑似重疊";
+              const membersHtml = c.members
+                .slice(0, 6)
+                .map(
+                  (m) => `
+                  <div class="mixer-member-row">
+                    <div class="mixer-member-info">
+                      <span class="mixer-member-name">${escapeHtml(m.dirName)}</span>
+                      <span class="mixer-member-meta">${escapeHtml(m.libraryName)} · ~${m.tokensEst} tok</span>
+                    </div>
+                    <button type="button" class="btn btn-xs btn-ghost" data-action="open-file" data-path="${escapeHtml(m.skillMdPath)}">檢視</button>
+                  </div>
+                `
+                )
+                .join("");
+              return `
+                <article class="mixer-cluster">
+                  <div class="mixer-card-eyebrow">
+                    <span class="badge ${sevCls}">${sevLbl} · ${c.percent}%</span>
+                    <span>${escapeHtml(c.reasons.join(" / "))}</span>
+                  </div>
+                  <div class="mixer-card-title">群組 ${idx + 1} · ${c.count} 個 Skills</div>
+                  ${c.sharedKeywords.length ? `<div class="mixer-card-sub">共同關鍵詞：${escapeHtml(c.sharedKeywords.join("、"))}</div>` : ""}
+                  <div class="mixer-member-list">${membersHtml}</div>
+                </article>
+              `;
+            })
+            .join("")
+        : `<div class="empty-state">本地預篩未偵測到高度字面重複群組，仍可傳送給左側 Antigravity 進行深層語意合併與精簡評估。</div>`;
+
+      detailHtml = `
+        <div class="audit-kpi-grid">
+          <div class="audit-kpi"><span class="audit-kpi-label">掃描總數</span><span class="audit-kpi-val">${s.analyzedCount}</span></div>
+          <div class="audit-kpi"><span class="audit-kpi-label">候選重複群組</span><span class="audit-kpi-val">${s.clustersCount}</span></div>
+          <div class="audit-kpi"><span class="audit-kpi-label">高重複群組</span><span class="audit-kpi-val">${s.highDupClustersCount}</span></div>
+          <div class="audit-kpi"><span class="audit-kpi-label">預估可整併移除</span><span class="audit-kpi-val">~${s.estimatedRemovableSkills}</span></div>
+        </div>
+        <div style="font-size:11.5px;color:var(--sd-text-muted);">
+          範圍：${escapeHtml(mixer.filterSummary || safeMode)}（耗時 ${mixer.elapsedMs}ms${mixer.reportPath ? ` · 完整明細已存檔` : ""}）
+        </div>
+        <div style="font-weight:700;font-size:12px;">預篩候選重複／合併群組（前 ${Math.min(12, mixer.clusters.length)} / ${mixer.clusters.length} 組）</div>
+        <div class="clean-card-stack">${clustersHtml}</div>
+        <details>
+          <summary style="cursor:pointer;font-size:12px;font-weight:600;color:var(--sd-text-muted);">預覽將傳送給左側對話的精煉 Skill Mixer 指令</summary>
+          <pre class="audit-prompt-preview">${escapeHtml(mixer.prompt)}</pre>
+        </details>
+      `;
+    }
+
+    els.mixerBody.innerHTML = `${modeBar}${surfaceHint}${detailHtml}`;
+
+    const disabledAttr = mixer.analyzedCount === 0 ? "disabled" : "";
+    els.mixerFooter.innerHTML = `
+      <button type="button" class="btn btn-xs" data-mixer-action="copy" ${disabledAttr}>複製分析指令</button>
+      ${
+        canUpdateContext
+          ? `<button type="button" class="btn btn-xs" data-mixer-action="attach" ${disabledAttr}>附加至輸入框</button>`
+          : ""
+      }
+      <span class="spacer"></span>
+      <form method="dialog"><button type="submit" class="btn" autofocus>關閉</button></form>
+      ${
+        canSendMessage
+          ? `<button type="button" class="btn btn-primary" data-mixer-action="send" ${disabledAttr}>傳送至左側對話分析</button>`
+          : ""
+      }
+    `;
+
+    if (openModal && !els.mixerDialog.open) {
+      els.mixerDialog.returnValue = "";
+      els.mixerDialog.showModal();
+    }
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    els.mixerBtn.disabled = false;
+  }
+}
+
+// Primary tab switching: 當前專案 | 總庫
+els.mainTabProject.addEventListener("click", () => setMainTab("project"));
+els.mainTabLibrary.addEventListener("click", () => setMainTab("library"));
+
+// Event Wiring
+els.wsSelect.addEventListener("change", async () => {
+  const target = els.wsSelect.value;
+  try {
+    await requestWorkspaceSwitch(target);
+  } catch (err) {
+    els.wsSelect.value = store.state?.workspace || "";
+    showToast(err.message, true);
+  }
+});
+
+els.wsApplyBtn.addEventListener("click", async () => {
+  const custom = els.wsCustomInput.value.trim();
+  if (!custom) return;
+  try {
+    await requestWorkspaceSwitch(custom);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+});
+
+els.refreshProjectBtn.addEventListener("click", () => refreshStateAndCatalog(true));
+els.refreshLibraryBtn.addEventListener("click", () => refreshStateAndCatalog(true));
+els.bannerChangesBtn.addEventListener("click", () => openPendingChangesDialog({ pendingSwitchTo: null }));
+
+// Skill Mixer multi-select & modal events
+els.libraryList.addEventListener("change", (e) => {
+  const chk = e.target.closest("[data-mixer-select]");
+  if (!chk) return;
+  const dir = chk.dataset.mixerSelect;
+  if (chk.checked) store.mixerSelected.add(dir);
+  else store.mixerSelected.delete(dir);
+  const card = chk.closest(".item-card");
+  if (card) card.classList.toggle("item-card-selected", chk.checked);
+  updateMixerSelectionUi();
+});
+
+els.mixerPageSelectAll.addEventListener("change", () => {
+  const pageItems = store.catalog?.items || [];
+  const checkAll = els.mixerPageSelectAll.checked;
+  for (const it of pageItems) {
+    if (checkAll) store.mixerSelected.add(it.dirName);
+    else store.mixerSelected.delete(it.dirName);
+  }
+  renderLibrarySection();
+});
+
+els.mixerClearSelBtn.addEventListener("click", () => {
+  store.mixerSelected.clear();
+  renderLibrarySection();
+});
+
+els.mixerBtn.addEventListener("click", async () => {
+  const defaultMode = store.mixerSelected.size > 0 ? "selected" : "all";
+  await loadAndRenderMixer(defaultMode, { openModal: true });
+});
+
+els.mixerBody.addEventListener("click", async (e) => {
+  const modeBtn = e.target.closest("[data-mixer-mode]");
+  if (!modeBtn) return;
+  const nextMode = modeBtn.dataset.mixerMode;
+  if (nextMode && nextMode !== store.mixerMode) {
+    await loadAndRenderMixer(nextMode, { openModal: false });
+  }
+});
+
+els.mixerFooter.addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-mixer-action]");
+  if (!btn || !store.currentMixer?.prompt) return;
+  const act = btn.dataset.mixerAction;
+  const promptText = store.currentMixer.prompt;
+
+  try {
+    if (act === "send") {
+      btn.disabled = true;
+      const res = await app.sendMessage({
+        role: "user",
+        content: [{ type: "text", text: promptText }],
+      });
+      if (res?.isError) {
+        throw new Error("宿主拒絕傳送訊息，請改用「複製分析指令」貼入對話框。");
+      }
+      els.mixerDialog.close("sent");
+      showToast("已傳送 Skill Mixer 分析指令至左側對話視窗。");
+    } else if (act === "attach") {
+      await app.updateModelContext({
+        content: [{ type: "text", text: promptText }],
+      });
+      els.mixerDialog.close("attached");
+      showToast("已附加 Skill Mixer 上下文至左側輸入框。");
+    } else if (act === "copy") {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(promptText);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = promptText;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+      }
+      showToast("已複製 Skill Mixer 分析指令至剪貼簿。");
+    }
+  } catch (err) {
+    btn.disabled = false;
+    showToast(err.message, true);
+  }
+});
+
+els.mixerDialog.addEventListener("close", () => {
+  els.mixerDialog.returnValue = "";
+});
+
+els.tabSkills.addEventListener("click", () => {
+  store.activeTab = "skills";
+  renderActiveSection();
+});
+els.tabRules.addEventListener("click", () => {
+  store.activeTab = "rules";
+  renderActiveSection();
+});
+els.tabAgents.addEventListener("click", () => {
+  store.activeTab = "agents";
+  renderActiveSection();
+});
+
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-scope-filter]");
+  if (!btn) return;
+  store.activeScopeFilter = btn.dataset.scopeFilter || "all";
+  renderActiveSection();
+});
+
+els.libTabSkills.addEventListener("click", () => {
+  store.libraryTab = "skills";
+  renderLibrarySection();
+});
+
+els.libTabPlugins.addEventListener("click", () => {
+  store.libraryTab = "plugins";
+  renderLibrarySection();
+});
+
+els.activeSearchInput.addEventListener("input", () => {
+  store.activeQuery = els.activeSearchInput.value;
+  renderActiveSection();
+});
+
+els.activeSearchClear.addEventListener("click", () => {
+  store.activeQuery = "";
+  els.activeSearchInput.value = "";
+  renderActiveSection();
+  els.activeSearchInput.focus();
+});
+
+// Pagination events
+els.paginationControls.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-page]");
+  if (!btn || btn.disabled) return;
+  const target = Number(btn.dataset.page);
+  if (!Number.isFinite(target) || target < 1 || target === store.page) return;
+  store.page = target;
+  searchCatalog({ resetPage: false, scrollTop: true });
+});
+
+els.pageSizeSelect.addEventListener("change", () => {
+  const nextSize = Number(els.pageSizeSelect.value);
+  if (!Number.isFinite(nextSize) || nextSize < 1) return;
+  store.pageSize = nextSize;
+  searchCatalog({ resetPage: true, scrollTop: true });
+});
+
+// Switch Toggle Listener (reads .checked on change per modern-web-guidance/switch)
+document.addEventListener("change", async (e) => {
+  const sw = e.target.closest("[data-toggle-switch]");
+  if (!sw) return;
+
+  const payload = {
+    kind: sw.dataset.kind,
+    scope: sw.dataset.scope,
+    sourceKind: sw.dataset.sourceKind || "",
+    itemPath: sw.dataset.path || "",
+    dirName: sw.dataset.dirname || "",
+    pluginDir: sw.dataset.plugindir || "",
+    pluginItemCount: Number(sw.dataset.plugincount || 1),
+    sourceLabel: sw.dataset.sourcelabel || "",
+    toggleId: sw.dataset.toggleid || "",
+    enable: Boolean(sw.checked),
+  };
+
+  if (payload.pluginDir && payload.pluginItemCount > 1) {
+    store.pendingPluginToggle = { checkboxEl: sw, payload };
+    const isWsPlug = payload.sourceKind === "workspace-plugin";
+    const pluginDisplay = payload.sourceLabel.replace(/^(專案)?外掛:\s*/, "") || payload.pluginDir;
+    const verb = payload.enable ? "啟用" : "停用";
+    const scopeNote = isWsPlug
+      ? `此操作<strong>僅影響目前專案</strong>，不會影響其他專案。`
+      : `此為全域外掛，${verb}後將<strong>同步套用至所有專案</strong>。`;
+    els.pluginConfirmBody.innerHTML = `
+      <div style="font-size:12.5px;line-height:1.55;">
+        <strong>${escapeHtml(pluginDisplay)}</strong> 屬於整包外掛，${verb}後將一併${verb}此套件內的全部 <strong>${payload.pluginItemCount} 個項目</strong>（包含 Skills / Rules / Agents 與 MCP）。
+      </div>
+      <div style="font-size:11.5px;color:var(--sd-text-muted);">${scopeNote}</div>
+    `;
+    els.pluginConfirmOk.textContent = `確認${verb}整包外掛`;
+    els.pluginConfirmDialog.returnValue = "";
+    els.pluginConfirmDialog.showModal();
+    return;
+  }
+
+  await executeToggleSwitch(sw, payload);
+});
+
+els.pluginConfirmOk.addEventListener("click", async () => {
+  const pending = store.pendingPluginToggle;
+  store.pendingPluginToggle = null;
+  els.pluginConfirmDialog.close("confirmed");
+  if (pending) {
+    await executeToggleSwitch(pending.checkboxEl, pending.payload);
+  }
+});
+
+els.pluginConfirmDialog.addEventListener("close", () => {
+  if (els.pluginConfirmDialog.returnValue !== "confirmed" && store.pendingPluginToggle) {
+    const { checkboxEl, payload } = store.pendingPluginToggle;
+    checkboxEl.checked = !payload.enable;
+    store.pendingPluginToggle = null;
+  }
+  els.pluginConfirmDialog.returnValue = "";
+});
+
+// Change Review Modal events
+els.changesBody.addEventListener("change", (e) => {
+  const sel = e.target.closest("[data-change-select]");
+  if (!sel) return;
+  const id = sel.dataset.changeSelect;
+  const cur = store.changeDecisions.get(id);
+  if (cur) cur.action = sel.value;
+});
+
+els.changesFooter.addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-changes-action]");
+  if (!btn || !store.currentPendingChanges) return;
+  const act = btn.dataset.changesAction;
+  const targetSwitch = store.pendingWorkspaceSwitch;
+
+  try {
+    if (act === "dismiss") {
+      const res = await callTool("dock_apply_change_decisions", {
+        workspace: store.state.workspace,
+        decisions: [],
+        dismissFingerprint: store.currentPendingChanges.fingerprint || "",
+      });
+      store.state = res.state;
+      store.pendingWorkspaceSwitch = null;
+      els.changesDialog.close("dismissed");
+      renderAll();
+      if (targetSwitch) {
+        await performWorkspaceSwitch(targetSwitch);
+      } else {
+        showToast("已暫時保留專案異動，未覆蓋總庫。");
+      }
+    } else if (act === "apply") {
+      btn.disabled = true;
+      const decisions = Array.from(store.changeDecisions.values());
+      const res = await callTool("dock_apply_change_decisions", {
+        workspace: store.state.workspace,
+        decisions,
+        dismissFingerprint: store.currentPendingChanges.fingerprint || "",
+      });
+      store.state = res.state;
+      store.pendingWorkspaceSwitch = null;
+      els.changesDialog.close("applied");
+      await searchCatalog({ resetPage: false, scrollTop: false });
+      renderAll();
+      showToast(`已套用 ${decisions.length} 項異動處理。`);
+      if (targetSwitch) {
+        await performWorkspaceSwitch(targetSwitch);
+      }
+    }
+  } catch (err) {
+    btn.disabled = false;
+    showToast(err.message, true);
+  }
+});
+
+els.changesDialog.addEventListener("close", () => {
+  if (
+    els.changesDialog.returnValue !== "applied" &&
+    els.changesDialog.returnValue !== "dismissed" &&
+    store.pendingWorkspaceSwitch
+  ) {
+    store.pendingWorkspaceSwitch = null;
+    if (store.state?.workspace) els.wsSelect.value = store.state.workspace;
+  }
+  els.changesDialog.returnValue = "";
+});
+
+els.auditBtn.addEventListener("click", async () => {
+  if (!store.state?.workspace) return;
+  try {
+    els.auditBtn.disabled = true;
+    const res = await callTool("dock_audit_workspace", { workspace: store.state.workspace });
+    openAuditDialog(res.audit);
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    els.auditBtn.disabled = false;
+  }
+});
+
+els.auditFooter.addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-audit-action]");
+  if (!btn || !store.currentAudit) return;
+  const act = btn.dataset.auditAction;
+  const promptText = store.currentAudit.prompt;
+
+  try {
+    if (act === "send") {
+      btn.disabled = true;
+      const res = await app.sendMessage({
+        role: "user",
+        content: [{ type: "text", text: promptText }],
+      });
+      if (res?.isError) {
+        throw new Error("宿主拒絕傳送訊息，請改用「複製優化指令」貼入對話框。");
+      }
+      els.auditDialog.close("sent");
+      showToast("已傳送專案優化指令至左側對話視窗。");
+    } else if (act === "attach") {
+      await app.updateModelContext({
+        content: [{ type: "text", text: promptText }],
+      });
+      els.auditDialog.close("attached");
+      showToast("已附加為左側輸入框上下文，輸入補充說明即可送出。");
+    } else if (act === "copy") {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(promptText);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = promptText;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+      }
+      showToast("已複製專案優化指令至剪貼簿。");
+    }
+  } catch (err) {
+    btn.disabled = false;
+    showToast(err.message, true);
+  }
+});
+
+els.auditDialog.addEventListener("close", () => {
+  els.auditDialog.returnValue = "";
+});
+
+let searchDebounce = null;
+els.searchInput.addEventListener("input", () => {
+  store.query = els.searchInput.value;
+  clearTimeout(searchDebounce);
+  searchDebounce = setTimeout(() => searchCatalog({ resetPage: true, scrollTop: true }), 140);
+});
+
+els.searchClearBtn.addEventListener("click", () => {
+  els.searchInput.value = "";
+  store.query = "";
+  store.selectedTag = "";
+  searchCatalog({ resetPage: true, scrollTop: true });
+});
+
+els.libraryChips.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-lib-filter]");
+  if (!btn) return;
+  store.libraryId = btn.dataset.libFilter || "";
+  searchCatalog({ resetPage: true, scrollTop: true });
+});
+
+els.tagChips.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-tag-filter]");
+  if (!btn) return;
+  store.selectedTag = btn.dataset.tagFilter || "";
+  searchCatalog({ resetPage: true, scrollTop: true });
+});
+
+function renderTagPresetGrid() {
+  const presets = Array.from(
+    new Set([
+      ...(store.catalog?.defaultTags || ["前端", "後端", "WordPress", "SEO", "區塊鏈", "逆向", "資安", "資料庫", "行動端", "雲端/DevOps", "AI/Agent", "測試/QA", "3D/設計/影音", "文件/辦公", "開發流程"]),
+      ...Array.from(store.editingTagSet),
+    ])
+  ).filter((t) => t !== "其他");
+  els.tagPresetGrid.innerHTML = presets
+    .map((t) => {
+      const sel = store.editingTagSet.has(t) ? "selected" : "";
+      return `<button type="button" class="tag-toggle ${sel}" data-tag-toggle="${escapeHtml(t)}">#${escapeHtml(t)}</button>`;
+    })
+    .join("");
+}
+
+function openTagDialog(skillName, currentTags, autoTags) {
+  store.editingTagSkill = skillName;
+  store.editingTagSet = new Set((currentTags || []).filter((t) => t && t !== "其他"));
+  els.tagDialogTitle.textContent = `編輯標籤：${skillName}`;
+  els.tagDialogSubtitle.textContent = `系統自動判斷標籤：${(autoTags || []).map((t) => `#${t}`).join(" ")}`;
+  els.tagCustomInput.value = "";
+  renderTagPresetGrid();
+  els.tagDialog.returnValue = "";
+  els.tagDialog.showModal();
+}
+
+els.tagPresetGrid.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-tag-toggle]");
+  if (!btn) return;
+  const tag = btn.dataset.tagToggle;
+  if (store.editingTagSet.has(tag)) store.editingTagSet.delete(tag);
+  else store.editingTagSet.add(tag);
+  renderTagPresetGrid();
+});
+
+const addCustomTag = () => {
+  const raw = els.tagCustomInput.value.trim().replace(/^#/, "");
+  if (!raw) return;
+  store.editingTagSet.add(raw);
+  els.tagCustomInput.value = "";
+  renderTagPresetGrid();
+};
+
+els.tagCustomAddBtn.addEventListener("click", addCustomTag);
+els.tagCustomInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    addCustomTag();
+  }
+});
+
+els.tagSaveBtn.addEventListener("click", async () => {
+  if (!store.editingTagSkill) return;
+  try {
+    const res = await callTool("dock_set_skill_tags", {
+      skillName: store.editingTagSkill,
+      tags: Array.from(store.editingTagSet),
+      resetToAuto: false,
+    });
+    store.state = res.state;
+    els.tagDialog.close("saved");
+    await searchCatalog({ resetPage: false, scrollTop: false });
+    renderAll();
+    showToast(`已更新 ${store.editingTagSkill} 的標籤。`);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+});
+
+els.tagResetBtn.addEventListener("click", async () => {
+  if (!store.editingTagSkill) return;
+  try {
+    const res = await callTool("dock_set_skill_tags", {
+      skillName: store.editingTagSkill,
+      resetToAuto: true,
+    });
+    store.state = res.state;
+    els.tagDialog.close("reset");
+    await searchCatalog({ resetPage: false, scrollTop: false });
+    renderAll();
+    showToast(`已恢復 ${store.editingTagSkill} 的自動標籤。`);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+});
+
+els.tagDialog.addEventListener("close", () => {
+  els.tagDialog.returnValue = "";
+});
+
+// Clicking any tag pill filters master library by that tag and jumps to Library tab
+document.addEventListener("click", (e) => {
+  const tagBtn = e.target.closest("[data-tag-click]");
+  if (!tagBtn) return;
+  const tag = tagBtn.dataset.tagClick || "";
+  store.selectedTag = store.selectedTag === tag ? "" : tag;
+  store.libraryTab = "skills";
+  setMainTab("library");
+  searchCatalog({ resetPage: true, scrollTop: true });
+});
+
+// Delegated actions inside lists
+document.addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-action]");
+  if (!btn) return;
+  const action = btn.dataset.action;
+
+  try {
+    if (action === "open-file") {
+      await openFileInHost(btn.dataset.path);
+    } else if (action === "edit-tags") {
+      let cur = [];
+      let auto = [];
+      try {
+        cur = JSON.parse(btn.dataset.tags || "[]");
+        auto = JSON.parse(btn.dataset.autotags || "[]");
+      } catch {
+        // fallback empty
+      }
+      openTagDialog(btn.dataset.skill, cur, auto);
+    } else if (action === "enable-skill") {
+      btn.disabled = true;
+      const res = await callTool("dock_enable_skill", {
+        workspace: store.state.workspace,
+        skillName: btn.dataset.skill,
+        libraryId: btn.dataset.lib,
+      });
+      store.state = res.state;
+      await searchCatalog({ resetPage: false, scrollTop: false });
+      renderAll();
+      showToast(`已複製 ${btn.dataset.skill} 至專案 .agents/skills/`);
+    } else if (action === "mount-plugin") {
+      btn.disabled = true;
+      const res = await callTool("dock_mount_workspace_plugin", {
+        workspace: store.state.workspace,
+        pluginDir: btn.dataset.plugin,
+      });
+      store.state = res.state;
+      renderAll();
+      showToast(`已僅於本專案掛載外掛：${btn.dataset.plugin}（不影響其他專案）`);
+    } else if (action === "unmount-plugin") {
+      btn.disabled = true;
+      const res = await callTool("dock_unmount_workspace_plugin", {
+        workspace: store.state.workspace,
+        pluginDir: btn.dataset.plugin,
+      });
+      store.state = res.state;
+      renderAll();
+      showToast(`已從本專案卸載外掛：${btn.dataset.plugin}`);
+    } else if (action === "diff-skill") {
+      const res = await callTool("dock_diff_skill", {
+        workspace: store.state.workspace,
+        skillName: btn.dataset.skill,
+      });
+      openDiffDialog(res.diff);
+    }
+  } catch (err) {
+    btn.disabled = false;
+    showToast(err.message, true);
+  }
+});
+
+// Single-skill Diff Dialog actions
+els.diffFooter.addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-diff-action]");
+  if (!btn || !store.currentDiff) return;
+  const act = btn.dataset.diffAction;
+  const skillName = store.currentDiff.skillName;
+
+  if (act === "cancel") {
+    els.diffDialog.close("cancel");
+    return;
+  }
+
+  try {
+    if (act === "sync_only" || act === "sync_and_remove") {
+      const res = await callTool("dock_sync_to_library", {
+        workspace: store.state.workspace,
+        skillName,
+        removeFromWorkspace: act === "sync_and_remove",
+      });
+      store.state = res.state;
+      els.diffDialog.close(act);
+      await searchCatalog({ resetPage: false, scrollTop: false });
+      renderAll();
+      showToast(
+        act === "sync_and_remove"
+          ? `已將 ${skillName} 覆蓋總庫並移除專案副本`
+          : `已將 ${skillName} 覆蓋回總庫`
+      );
+    } else if (act === "delete_only") {
+      const res = await callTool("dock_disable_skill", {
+        workspace: store.state.workspace,
+        skillName,
+        force: true,
+      });
+      store.state = res.state;
+      els.diffDialog.close(act);
+      await searchCatalog({ resetPage: false, scrollTop: false });
+      renderAll();
+      showToast(`已刪除專案中的 ${skillName}（未改動總庫）`);
+    }
+  } catch (err) {
+    showToast(err.message, true);
+  }
+});
+
+els.diffDialog.addEventListener("close", () => {
+  els.diffDialog.returnValue = "";
+});
+
+function getSystemOrHostTheme() {
+  if (store.hostTheme === "dark" || store.hostTheme === "light") return store.hostTheme;
+  if (typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches) {
+    return "dark";
+  }
+  return "light";
+}
+
+function getEffectiveTheme() {
+  if (store.themePreference === "dark" || store.themePreference === "light") {
+    return store.themePreference;
+  }
+  return getSystemOrHostTheme();
+}
+
+function applyThemeToDocument(pref = store.themePreference) {
+  store.themePreference = pref === "dark" || pref === "light" ? pref : "auto";
+  const meta = document.querySelector('meta[name="color-scheme"]');
+  if (meta) {
+    if (store.themePreference === "dark" || store.themePreference === "light") {
+      meta.content = store.themePreference;
+    } else if (store.hostTheme === "dark" || store.hostTheme === "light") {
+      meta.content = store.hostTheme;
+    } else {
+      meta.content = "light dark";
+    }
+  }
+  const effective = getEffectiveTheme();
+  if (els.themeSwitch) {
+    els.themeSwitch.checked = effective === "dark";
+  }
+}
+
+// Two-state dark mode toggle per modern-web-guidance/dark-mode-toggle:
+// Toggle switches to the opposite of currently rendered scheme; reverting to system/host clears stored override.
+els.themeSwitch?.addEventListener("change", async () => {
+  const target = els.themeSwitch.checked ? "dark" : "light";
+  const sys = getSystemOrHostTheme();
+  const nextPref = target === sys ? "auto" : target;
+
+  applyThemeToDocument(nextPref);
+  try {
+    if (nextPref === "auto") localStorage.removeItem("color-scheme");
+    else localStorage.setItem("color-scheme", nextPref);
+  } catch {
+    // localStorage may be blocked in opaque MCP App iframe; server persistence handles durability
+  }
+  try {
+    await callTool("dock_set_theme", { theme: nextPref });
+  } catch {
+    // keep applied visual state even if persistence fails
+  }
+});
+
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (e) => {
+    if (e.key === "color-scheme") {
+      applyThemeToDocument(e.newValue === "dark" || e.newValue === "light" ? e.newValue : "auto");
+    }
+  });
+  window.matchMedia?.("(prefers-color-scheme: dark)").addEventListener?.("change", () => {
+    // Never retroactively delete stored override when OS changes; only re-sync when in auto mode
+    if (store.themePreference === "auto") {
+      applyThemeToDocument("auto");
+    }
+  });
+}
+
+// Register MCP App handlers BEFORE app.connect()
+app.ontoolinput = () => {
+  els.activeSummary.textContent = "載入中…";
+};
+
+app.ontoolresult = (result) => {
+  const sc = result?.structuredContent;
+  if (sc?.state) {
+    store.state = sc.state;
+    if (sc.state.themePreference) {
+      applyThemeToDocument(sc.state.themePreference);
+    }
+    if (sc.catalog) {
+      store.catalog = sc.catalog;
+      store.page = 1;
+    }
+    renderAll();
+    maybeAutoOpenPendingChanges();
+  }
+};
+
+app.onhostcontextchanged = (ctx) => {
+  if (ctx?.theme === "dark" || ctx?.theme === "light") {
+    store.hostTheme = ctx.theme;
+    if (store.themePreference === "auto") {
+      applyThemeToDocument("auto");
+    }
+  }
+  if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
+};
+
+// Future-proof hook in case host adds ui/resource-teardown support
+app.onteardown = async () => {
+  if ((store.state?.pendingChangesSummary?.count ?? 0) > 0 && !els.changesDialog.open) {
+    await openPendingChangesDialog({ pendingSwitchTo: null });
+  }
+  return {};
+};
+
+async function boot() {
+  try {
+    applyThemeToDocument(store.themePreference);
+    await app.connect();
+    const ctx = app.getHostContext();
+    if (ctx?.theme === "dark" || ctx?.theme === "light") {
+      store.hostTheme = ctx.theme;
+      if (store.themePreference === "auto") {
+        applyThemeToDocument("auto");
+      }
+    }
+    if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
+    if (!store.state) {
+      await refreshStateAndCatalog(true, { checkAutoPrompt: true, resetPage: true });
+      if (store.state?.themePreference) {
+        applyThemeToDocument(store.state.themePreference);
+      }
+    }
+  } catch (err) {
+    showToast(`MCP App 初始化失敗：${err.message}`, true);
+  }
+}
+
+boot();

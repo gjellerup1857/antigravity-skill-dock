@@ -1,0 +1,118 @@
+# Skill Dock
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+[![Node.js >= 18](https://img.shields.io/badge/Node.js-%3E%3D18-339933.svg)](https://nodejs.org/)
+[![Platform: macOS | Windows | Linux](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-6e56cf.svg)](#installation)
+
+> **跨平台、零執行期依賴的 Antigravity 原生 MCP App 外掛** — 讓你在側邊面板直覺管理每個專案實際生效的 **Skills、Rules、Agents 與專案級外掛套件**，支援繁中／英文雙語 BM25 搜尋、即時開關、異動差異比對回寫總庫，以及 **Skill Mixer** 總庫去重與合併分析。
+>
+> **A cross-platform, zero-runtime-dependency native MCP App plugin for Google Antigravity** to visually inspect, search, toggle, diff/sync, and deduplicate your workspace Skills, Rules, Agents, and project-scoped plugins — 100% locally.
+
+---
+
+## 核心功能 Highlights
+
+- **當前專案全景透視（Current Project）**：
+  - 單一面板檢視該專案實際載入的所有 **Skills、Rules、Agents**，以來源分層篩選（`全部｜專案｜全域｜系統`）並即時顯示各項與總計預估 Frontmatter Token 消耗。
+  - 原生開關即時啟用／停用：支援專案內項目、全域個人規則檔，以及透過 `agy plugin` 整包啟停外掛，停用項目安全封存於 `.skill-dock-disabled/` 並可隨時無損還原。
+  - **專案優化一鍵健檢**：靜態掃描過胖 `SKILL.md`、壞鏈結、專案與全域重複項、觸發衝突風險，自動組裝精煉審計提示詞送至對話視窗。
+- **本機總庫與分頁搜尋（Master Library）**：
+  - 內建繁體中文／英文雙語 **BM25** 排序引擎與自動雙語分類標籤，上千個 Skills 也能毫秒級檢索。
+  - 伺服器端分頁（20 / 50 / 100 筆／頁）、跨頁勾選與一鍵「啟用至專案」（解參考複製至專案 `.agents/skills/`，與總庫隔離不誤傷）。
+  - 支援 **外掛套件總庫（`~/.skill-dock/plugin-library/`）**：將重型含 MCP 工具的外掛按需掛載到單一專案，不再拖慢全域環境。
+- **Skill Mixer（總庫去重與合併分析器）**：
+  - 透過高速倒排索引與 Union-Find 聚類，毫秒級找出總庫中名稱或語意高度重疊的 Skill 群組、多總庫重複副本與弱描述項目，支援針對「已勾選」或「總庫全部」產出精煉分析報告並一鍵傳送至左側對話視窗進行整併。
+- **收尾／差異檢查與回寫總庫（Diff & Sync）**：
+  - 透過 0 Model Token 開銷的 `SessionStart` 與 `PreInvocation` Hook 自動追蹤作用中專案，在專案結束前比對專案與總庫的逐檔差異，自由選擇回寫總庫或清理專案副本。
+- **日／夜間模式自由切換**：
+  - 標題列右側內建太陽／月亮 Switch，支援覆寫或跟隨系統主題並自動持久化偏好。
+- **100% 本機運行、零雲端傳輸**：
+  - 預先打包為零執行期依賴的單檔 Node.js ESM（無需 `node_modules`），所有讀寫皆嚴格限定於本機目錄並內建路徑穿越防禦。
+
+---
+
+## 系統需求 Requirements
+
+- **Google Antigravity**（支援 MCP Apps 與外掛系統之桌面版或 CLI）
+- **Node.js ≥ 18.0.0**（macOS / Windows / Linux 皆支援）
+
+---
+
+## 安裝方式 Installation
+
+### 方式一：透過 Antigravity CLI 直接從 GitHub 安裝（推薦）
+
+本倉庫已內含預先打包的零依賴成品（`dist/` 與 `scripts/`），無須手動 `npm install`：
+
+```bash
+agy plugin install https://github.com/gjellerup1857/skill-dock
+```
+
+### 方式二：下載 Release 壓縮包執行一鍵腳本（免 Git、免 npm）
+
+前往 [Releases](https://github.com/gjellerup1857/skill-dock/releases) 下載 `skill-dock-v1.0.0.zip` 解壓縮後執行：
+
+**macOS / Linux：**
+```bash
+chmod +x ./install.sh
+./install.sh
+```
+
+**Windows (PowerShell)：**
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\install.ps1
+```
+
+> 安裝腳本會將外掛複製至 `~/.gemini/config/plugins/skill-dock/`（Windows 為 `%USERPROFILE%\.gemini\config\plugins\skill-dock\`），自動綁定偵測到的 `node` 路徑以避免 GUI 應用程式找不到 `nvm`／Homebrew PATH 的問題，並自動建立本機總庫目錄 `~/.skill-dock/library` 與 `~/.skill-dock/plugin-library`。
+
+### 方式三：從原始碼自行建置（開發者）
+
+```bash
+git clone https://github.com/gjellerup1857/skill-dock.git
+cd skill-dock
+npm ci
+npm run build
+npm test
+```
+
+安裝完成後重啟 Antigravity（或重新整理外掛），在右側面板點擊 **`+` → `Skill Dock`**，或直接在對話中輸入「打開 Skill Dock」即可使用。
+
+---
+
+## 本機總庫目錄結構 Master Library Layout
+
+首次啟動 Skill Dock 會自動建立以下本機目錄（完全不影響既有檔案）：
+
+```text
+~/.skill-dock/
+├── library/                # 你的 Skills 總庫（每個子資料夾內含 SKILL.md）
+│   ├── my-react-skill/
+│   │   ├── SKILL.md
+│   │   └── references/
+│   └── ...
+└── plugin-library/         # 選用：專案級外掛套件總庫（每個子資料夾內含 plugin.json）
+    └── ...
+```
+
+- 只要將現有的 Skill 資料夾放入 `~/.skill-dock/library/`，再點擊面板內的「**重新整理**」，即可立即搜尋、預覽、貼標、按需複製至專案或用 **Skill Mixer** 分析整理。
+- 如需掛載多個額外本機 Skill 總庫目錄，可於外掛資料目錄的 `settings.json`（`libraries` 陣列）中自由擴充。
+
+---
+
+## 開發與測試 Development
+
+| 指令 | 說明 |
+| --- | --- |
+| `npm run build` | 使用 `esbuild` 打包零依賴的 `dist/app.html`、`dist/server.mjs`、`scripts/session-check.mjs`、`scripts/track-workspace.mjs` |
+| `npm test` | 執行 Node.js 原生單元與安全回歸測試（`tests/core.test.mjs`） |
+| `agy plugin validate .` | 使用官方 Antigravity CLI 驗證外掛清單、Skills、MCP Server 與 Hooks 規格 |
+
+---
+
+## 作者與授權 Author & License
+
+- **Author**: [gjellerup1857](https://github.com/gjellerup1857)
+- **Email**: [gjellerup1857@gmail.com](mailto:gjellerup1857@gmail.com)
+- **LinkedIn**: [linkedin.com/in/gjellerup1857](https://www.linkedin.com/in/gjellerup1857)
+- **License**: Released under the [MIT License](./LICENSE).

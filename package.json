@@ -1,0 +1,33 @@
+{
+  "name": "skill-dock",
+  "version": "1.0.0",
+  "description": "Cross-platform Antigravity MCP App panel for on-demand skill, rule, agent, and project-scoped plugin management with bilingual BM25 search and Skill Mixer.",
+  "type": "module",
+  "license": "MIT",
+  "author": {
+    "name": "gjellerup1857",
+    "email": "gjellerup1857@gmail.com",
+    "url": "https://www.linkedin.com/in/gjellerup1857"
+  },
+  "homepage": "https://github.com/gjellerup1857/skill-dock#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/gjellerup1857/skill-dock.git"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:ui": "node ui/build.mjs",
+    "test": "node --test tests/core.test.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^1.0.0",
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "zod": "^3.24.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

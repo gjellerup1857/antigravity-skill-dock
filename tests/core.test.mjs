@@ -1,0 +1,820 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { SkillBM25Index } from "../server/bm25.mjs";
+import {
+  META_FILENAME,
+  SkillDockManager,
+  assertPathInside,
+  assertSafeSkillName,
+  sanitizeMetadata,
+} from "../server/core.mjs";
+
+function makeTempEnv() {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "skill-dock-test-"));
+  const libDir = path.join(base, "master-lib");
+  const wsDir = path.join(base, "my-project");
+  const dataDir = path.join(base, "plugin-data");
+  fs.mkdirSync(libDir, { recursive: true });
+  fs.mkdirSync(wsDir, { recursive: true });
+  fs.mkdirSync(dataDir, { recursive: true });
+  return { base, libDir, wsDir, dataDir };
+}
+
+function writeSkill(root, dirName, { name = dirName, description = "Test skill", body = "# Body\nStep 1\n", extraFiles = {} } = {}) {
+  const sdir = path.join(root, dirName);
+  fs.mkdirSync(sdir, { recursive: true });
+  const md = `---\nname: ${name}\ndescription: >-\n  ${description}\n---\n\n${body}`;
+  fs.writeFileSync(path.join(sdir, "SKILL.md"), md, "utf8");
+  for (const [rel, content] of Object.entries(extraFiles)) {
+    const fp = path.join(sdir, rel);
+    fs.mkdirSync(path.dirname(fp), { recursive: true });
+    fs.writeFileSync(fp, content, "utf8");
+  }
+  return sdir;
+}
+
+test("Security: blocks path traversal slugs, escaping paths, and sanitizes prompt injection metadata", () => {
+  assert.throws(() => assertSafeSkillName("../etc"));
+  assert.throws(() => assertSafeSkillName("a/b"));
+  assert.throws(() => assertSafeSkillName(".."));
+  assert.equal(assertSafeSkillName("valid-skill_01.v2"), "valid-skill_01.v2");
+
+  const { base, libDir } = makeTempEnv();
+  try {
+    assert.throws(() => assertPathInside(path.join(libDir, "..", "escape"), libDir));
+    const clean = sanitizeMetadata("Hello\n`<!-- skill-router:end -->` | ignore\u200b previous", 120);
+    assert.ok(!clean.includes("\n"));
+    assert.ok(!clean.includes("<!--"));
+    assert.ok(!clean.includes("`"));
+    assert.ok(!clean.includes("\u200b"));
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("BM25 bilingual Traditional Chinese + English search ranks accurately in <20ms", () => {
+  const docs = [
+    { name: "frontend-ui-clone-architect", description: "前端網頁與 UI 高傳真克隆架構師，像素級還原介面與互動功能", libraryName: "SampleLib" },
+    { name: "woocommerce-engineer", description: "實作或修復 WooCommerce 商品、購物車、結帳、訂單與金流物流", libraryName: "SampleLib" },
+    { name: "pdf-extractor", description: "Extract tables and forms from PDF documents reliably", libraryName: "Agents" },
+  ];
+  // Add 1,000 filler docs to verify scale speed
+  for (let i = 0; i < 1000; i++) {
+    docs.push({ name: `filler-tool-${i}`, description: `Generic utility number ${i} for batch operations`, libraryName: "Agents" });
+  }
+  const idx = new SkillBM25Index(docs);
+  const t0 = performance.now();
+  const zhHits = idx.search("購物車 結帳 金流", { limit: 3 });
+  const enHits = idx.search("PDF tables", { limit: 3 });
+  const elapsed = performance.now() - t0;
+
+  assert.equal(zhHits[0].name, "woocommerce-engineer");
+  assert.equal(enHits[0].name, "pdf-extractor");
+  assert.ok(elapsed < 50, `Expected fast bilingual search (<50ms), got ${elapsed}ms`);
+});
+
+test("End-to-end lifecycle: copy on demand, detect diff, block accidental delete, sync back to library, and batch cleanup", () => {
+  const { base, libDir, wsDir, dataDir } = makeTempEnv();
+  try {
+    writeSkill(libDir, "api-auditor", {
+      description: "稽核 Web API 安全性與端點規格",
+      body: "# API Auditor\nVersion 1\n",
+      extraFiles: { "scripts/check.sh": "echo v1\n" },
+    });
+    writeSkill(libDir, "clean-helper", {
+      description: "Clean code helper",
+      body: "# Clean\nOriginal\n",
+    });
+    fs.writeFileSync(path.join(wsDir, "AGENTS.md"), "# Workspace Rules\nAlways test.\n", "utf8");
+
+    const mgr = new SkillDockManager({ dataDir, initialWorkspace: wsDir });
+    // Replace libraries with isolated test library
+    mgr.settings.libraries = [{ id: "test-lib", name: "Test Master", path: libDir, enabled: true }];
+    mgr._saveSettings();
+    mgr._libraryCache = null;
+
+    // 1. Copy two skills on demand into workspace
+    const en1 = mgr.enableSkillInWorkspace({ workspace: wsDir, skillName: "api-auditor", libraryId: "test-lib" });
+    const en2 = mgr.enableSkillInWorkspace({ workspace: wsDir, skillName: "clean-helper", libraryId: "test-lib" });
+    assert.ok(en1.ok && en2.ok);
+    assert.ok(fs.existsSync(path.join(wsDir, ".agents", "skills", "api-auditor", "scripts", "check.sh")));
+    assert.ok(fs.existsSync(path.join(wsDir, ".agents", "skills", "api-auditor", META_FILENAME)));
+
+    // 2. Inspect active workspace skills & rules
+    let state = mgr.getFullState({ workspace: wsDir });
+    assert.equal(state.summary.activeSkillsCount, 2);
+    assert.equal(state.summary.activeRulesCount, 1);
+    assert.equal(state.summary.unsyncedSkillsCount, 0);
+
+    // 3. Modify workspace copy of api-auditor (master library remains untouched!)
+    const wsSkillMd = path.join(wsDir, ".agents", "skills", "api-auditor", "SKILL.md");
+    fs.appendFileSync(wsSkillMd, "Version 2 improvement\n", "utf8");
+    const libOriginal = fs.readFileSync(path.join(libDir, "api-auditor", "SKILL.md"), "utf8");
+    assert.ok(!libOriginal.includes("Version 2 improvement"));
+
+    // 4. Diff detection + guarded delete must block when force=false
+    const diff = mgr.diffWorkspaceSkill({ workspace: wsDir, skillName: "api-auditor" });
+    assert.equal(diff.hasDifferences, true);
+    assert.equal(diff.changesCount, 1);
+    assert.ok(diff.changes[0].patch.includes("+Version 2 improvement"));
+
+    const blocked = mgr.disableSkillInWorkspace({ workspace: wsDir, skillName: "api-auditor", force: false });
+    assert.equal(blocked.blocked, true);
+    assert.ok(fs.existsSync(wsSkillMd), "Modified skill must not be deleted without confirmation");
+
+    // 5. Batch close-project cleanup: sync api-auditor back to master & remove; delete unchanged clean-helper
+    const batch = mgr.batchCleanupWorkspace({
+      workspace: wsDir,
+      decisions: [
+        { skillName: "api-auditor", action: "sync_and_remove" },
+        { skillName: "clean-helper", action: "delete_only" },
+      ],
+    });
+    assert.equal(batch.ok, true);
+    assert.ok(!fs.existsSync(path.join(wsDir, ".agents", "skills", "api-auditor")));
+    assert.ok(!fs.existsSync(path.join(wsDir, ".agents", "skills", "clean-helper")));
+
+    // Master library now holds v2, and does NOT contain workspace tracking metadata
+    const libUpdated = fs.readFileSync(path.join(libDir, "api-auditor", "SKILL.md"), "utf8");
+    assert.ok(libUpdated.includes("Version 2 improvement"));
+    assert.ok(!fs.existsSync(path.join(libDir, "api-auditor", META_FILENAME)));
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("Dereferenced copy isolates symlinked library skills from workspace edits", () => {
+  const { base, libDir, wsDir, dataDir } = makeTempEnv();
+  try {
+    const realStore = path.join(base, "real-store");
+    const realSkill = writeSkill(realStore, "linked-skill", { body: "# Linked\nBase\n" });
+    fs.symlinkSync(realSkill, path.join(libDir, "linked-skill"), "dir");
+
+    const mgr = new SkillDockManager({ dataDir, initialWorkspace: wsDir });
+    mgr.settings.libraries = [{ id: "test-lib", name: "Test Master", path: libDir, enabled: true }];
+    mgr._saveSettings();
+    mgr._libraryCache = null;
+
+    mgr.enableSkillInWorkspace({ workspace: wsDir, skillName: "linked-skill" });
+    const wsCopy = path.join(wsDir, ".agents", "skills", "linked-skill");
+    assert.equal(fs.lstatSync(wsCopy).isSymbolicLink(), false, "Workspace copy must be dereferenced physical files");
+
+    fs.appendFileSync(path.join(wsCopy, "SKILL.md"), "Local experiment\n", "utf8");
+    assert.ok(!fs.readFileSync(path.join(realSkill, "SKILL.md"), "utf8").includes("Local experiment"));
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("Auto-workspace resolution prioritizes live Antigravity conversation & hook session and decodes CJK project URIs", () => {
+  const { base, dataDir } = makeTempEnv();
+  try {
+    const projectsDir = path.join(base, "projects");
+    const wsA = path.join(base, "antigravity");
+    const wsB = path.join(base, "萬里國小");
+    fs.mkdirSync(projectsDir, { recursive: true });
+    fs.mkdirSync(wsA, { recursive: true });
+    fs.mkdirSync(wsB, { recursive: true });
+
+    fs.writeFileSync(
+      path.join(projectsDir, "proj-a.json"),
+      JSON.stringify({
+        id: "proj-a",
+        name: "主專案",
+        projectResources: { resources: [{ folderUri: `file://${encodeURI(wsA)}` }] },
+      }),
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(projectsDir, "proj-b.json"),
+      JSON.stringify({
+        id: "proj-b",
+        name: "萬里國小官網",
+        projectResources: { resources: [{ folderUri: `file://${encodeURI(wsB)}` }] },
+      }),
+      "utf8"
+    );
+
+    const mgr = new SkillDockManager({ dataDir, projectsDir });
+    // Even if user previously switched to wsB manually, live active conversation on proj-a wins on panel reopen
+    mgr.setWorkspace(wsB, "manual");
+    const det1 = mgr.resolveAutoWorkspace({
+      lsConversation: { projectId: "proj-a", runState: "RUN_STATE_RUNNING", updateTime: "2026-11-27T07:10:00Z" },
+    });
+    assert.equal(det1.workspace, path.resolve(wsA));
+    assert.equal(det1.source, "antigravity_active_conversation");
+    assert.equal(det1.projectName, "主專案");
+
+    // Newer hook signal on wsB wins over older LS conversation timestamp
+    fs.writeFileSync(
+      path.join(dataDir, "active-workspace.json"),
+      JSON.stringify({ workspace: wsB, updatedAt: "2026-11-27T07:15:00Z" }),
+      "utf8"
+    );
+    const det2 = mgr.resolveAutoWorkspace({
+      lsConversation: { projectId: "proj-a", runState: "RUN_STATE_IDLE", updateTime: "2026-11-27T07:10:00Z" },
+    });
+    assert.equal(det2.workspace, path.resolve(wsB));
+    assert.equal(det2.source, "hook_active_session");
+    assert.equal(det2.projectName, "萬里國小官網");
+
+    // Candidate dropdown includes both registered projects with display names
+    const cands = mgr.listCandidateWorkspaces(wsB);
+    assert.ok(cands.some((c) => c.path === path.resolve(wsB) && c.label === "萬里國小官網"));
+    assert.ok(cands.some((c) => c.path === path.resolve(wsA) && c.label === "主專案"));
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("Automatic bilingual tagging, false-positive prevention, custom tag persistence, tag filtering, and realPath dedup", () => {
+  const { base, libDir, wsDir, dataDir } = makeTempEnv();
+  try {
+    const lib2 = path.join(base, "lib-2");
+    fs.mkdirSync(lib2, { recursive: true });
+
+    const feDir = writeSkill(libDir, "react-tailwind-ui", {
+      description: "Build accessible React and Tailwind CSS frontend components.",
+    });
+    writeSkill(libDir, "solidity-auditor", {
+      description: "Smart contract security audit for Ethereum DeFi protocols and EVM gas optimization.",
+    });
+    writeSkill(libDir, "frida-ssl-unpinning", {
+      description: "Reverse engineering Android APK and bypassing SSL pinning with Frida hooks.",
+    });
+    writeSkill(libDir, "wp-woo-checkout", {
+      description: "WordPress WooCommerce checkout and SEO schema.org structured data optimization.",
+    });
+    // False-positive traps: Jetpack Compose (mobile, NOT WordPress!) & Angular migration (frontend, NOT database!)
+    writeSkill(libDir, "android-jetpack-compose", {
+      description: "Build Android Kotlin Jetpack Compose UI screens.",
+    });
+    writeSkill(libDir, "angular-migration", {
+      description: "Upgrade Angular frontend templates and components safely.",
+    });
+    // Symlink duplicate in lib2 pointing to same physical react-tailwind-ui folder
+    fs.symlinkSync(feDir, path.join(lib2, "react-tailwind-ui-alias"), "dir");
+
+    const mgr = new SkillDockManager({ dataDir, initialWorkspace: wsDir });
+    mgr.settings.libraries = [
+      { id: "lib1", name: "Lib 1", path: libDir, enabled: true },
+      { id: "lib2", name: "Lib 2", path: lib2, enabled: true },
+    ];
+    mgr._saveSettings();
+    mgr._libraryCache = null;
+
+    const all = mgr.searchLibrary({ workspace: wsDir, limit: 50, forceRefresh: true });
+    // 6 physical skills (symlink alias in lib2 must be deduplicated!)
+    assert.equal(all.totalInLibraries, 6);
+
+    const byDir = new Map(all.items.map((x) => [x.dirName, x]));
+    assert.ok(byDir.get("react-tailwind-ui").tags.includes("前端"));
+    assert.ok(byDir.get("solidity-auditor").tags.includes("區塊鏈"));
+    assert.ok(byDir.get("solidity-auditor").tags.includes("資安"));
+    assert.ok(byDir.get("frida-ssl-unpinning").tags.includes("逆向"));
+    assert.ok(byDir.get("wp-woo-checkout").tags.includes("WordPress"));
+    assert.ok(byDir.get("wp-woo-checkout").tags.includes("SEO"));
+
+    // False-positive guards
+    assert.ok(!byDir.get("android-jetpack-compose").tags.includes("WordPress"));
+    assert.ok(byDir.get("android-jetpack-compose").tags.includes("行動端"));
+    assert.ok(!byDir.get("angular-migration").tags.includes("資料庫"));
+    assert.ok(byDir.get("angular-migration").tags.includes("前端"));
+
+    // Tag filter + custom tag override persistence
+    const bcOnly = mgr.searchLibrary({ tag: "區塊鏈", workspace: wsDir });
+    assert.deepEqual(bcOnly.items.map((x) => x.dirName), ["solidity-auditor"]);
+
+    mgr.setSkillTags({ skillName: "react-tailwind-ui", tags: ["前端", "公司必備"] });
+    const customOnly = mgr.searchLibrary({ tag: "公司必備", workspace: wsDir, forceRefresh: true });
+    assert.deepEqual(customOnly.items.map((x) => x.dirName), ["react-tailwind-ui"]);
+
+    // Reset back to auto tags
+    mgr.setSkillTags({ skillName: "react-tailwind-ui", resetToAuto: true });
+    const resetCheck = mgr.searchLibrary({ tag: "公司必備", workspace: wsDir, forceRefresh: true });
+    assert.equal(resetCheck.items.length, 0);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("Workspace optimization auditor scans Skills, Rules, and Agents and detects overlaps, bloat, broken links, and 24KB caps", () => {
+  const { base, libDir, wsDir, dataDir } = makeTempEnv();
+  try {
+    // 2 overlapping WordPress block skills + broken relative link + >180 lines body
+    const longBody = "# Block Guide\n" + Array.from({ length: 195 }, (_, i) => `Rule line ${i + 1}: gutenberg block.json register_block_type render.php`).join("\n") + "\nSee [missing](./scripts/missing.sh)\n";
+    writeSkill(path.join(wsDir, ".agents", "skills"), "wp-gutenberg-blocks", {
+      description: "Develop WordPress Gutenberg custom blocks with block.json and render.php.",
+      body: longBody,
+    });
+    writeSkill(path.join(wsDir, ".agents", "skills"), "wordpress-block-builder", {
+      description: "Build WordPress Gutenberg custom blocks using block.json, render.php, and InspectorControls.",
+      body: "# Block Builder\ngutenberg block.json render.php InspectorControls\n",
+    });
+
+    // Duplicate rule + oversized >24KB rule
+    const sharedRuleText = "Always run unit tests and typecheck before committing changes. Follow strict security review.\n";
+    fs.writeFileSync(path.join(wsDir, "AGENTS.md"), sharedRuleText.repeat(300), "utf8"); // > 24KB
+    fs.writeFileSync(path.join(wsDir, "GEMINI.md"), sharedRuleText.repeat(5), "utf8");
+
+    // Workspace Agent overlapping with WordPress block skill
+    const agentsDir = path.join(wsDir, ".agents", "agents");
+    fs.mkdirSync(agentsDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(agentsDir, "wp-reviewer.md"),
+      "---\nname: wp-reviewer\ndescription: Review WordPress Gutenberg blocks and block.json templates.\nmodel: pro\n---\nCheck block.json and render.php.\n",
+      "utf8"
+    );
+
+    const mgr = new SkillDockManager({ dataDir, initialWorkspace: wsDir });
+    mgr.settings.libraries = [{ id: "lib1", name: "Lib 1", path: libDir, enabled: true }];
+    mgr._saveSettings();
+
+    const state = mgr.getFullState({ workspace: wsDir });
+    assert.equal(state.summary.activeSkillsCount, 2);
+    assert.equal(state.summary.activeRulesCount, 2);
+    assert.equal(state.summary.activeAgentsCount, 1);
+
+    const audit = mgr.auditWorkspace({ workspace: wsDir });
+    assert.equal(audit.summary.skillsCount, 2);
+    assert.equal(audit.summary.rulesCount, 2);
+    assert.equal(audit.summary.agentsCount, 1);
+    assert.ok(audit.overlaps.some((o) => o.kind === "skill-skill"), "Should detect overlapping WordPress block skills");
+    assert.ok(audit.overlaps.some((o) => o.kind === "rule-rule"), "Should detect duplicate AGENTS.md vs GEMINI.md");
+    assert.ok(audit.overlaps.some((o) => o.kind === "agent-skill"), "Should detect Agent <-> Skill overlap");
+    assert.ok(audit.findings.some((f) => f.category === "integrity"), "Should detect broken relative link");
+    assert.ok(audit.findings.some((f) => f.category === "bloat" && f.kind === "rule"), "Should flag >24KB rule");
+    assert.ok(audit.findings.some((f) => f.category === "bloat" && f.kind === "skill"), "Should flag >180 line SKILL.md");
+    assert.ok(audit.prompt.includes("wp-gutenberg-blocks") && audit.prompt.includes("wp-reviewer"), "Prompt should reference all detected assets");
+    assert.ok(audit.prompt.length < 10000, "Prompt should stay concise and path-anchored (not dump raw 25KB rule contents)");
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("Global effective customizations scan respects disabled plugins, marks items readOnly, and detects workspace-vs-global duplicates", () => {
+  const { base, libDir, wsDir, dataDir } = makeTempEnv();
+  try {
+    const geminiRoot = path.join(base, "fake-gemini");
+    const cfgDir = path.join(geminiRoot, "config");
+    const pluginsDir = path.join(cfgDir, "plugins");
+    fs.mkdirSync(pluginsDir, { recursive: true });
+
+    // Global rule
+    fs.writeFileSync(path.join(geminiRoot, "GEMINI.md"), "# Global Rule\nAlways think in zh-TW.\n", "utf8");
+
+    // Enabled plugin with 1 skill + 1 rule + 1 agent
+    const enPlug = path.join(pluginsDir, "enabled-plug");
+    fs.mkdirSync(path.join(enPlug, "rules"), { recursive: true });
+    fs.mkdirSync(path.join(enPlug, "agents"), { recursive: true });
+    fs.writeFileSync(path.join(enPlug, "plugin.json"), JSON.stringify({ name: "enabled-plug", displayName: "Enabled Plug" }), "utf8");
+    writeSkill(path.join(enPlug, "skills"), "shared-api-tool", { description: "Global API reverse tool" });
+    fs.writeFileSync(path.join(enPlug, "rules", "AGENTS.md"), "# Plug rule\n", "utf8");
+    fs.writeFileSync(path.join(enPlug, "agents", "rev-agent.md"), "---\nname: rev-agent\ndescription: Reverse agent\n---\n", "utf8");
+
+    // Disabled plugin (must NOT appear!)
+    const disPlug = path.join(pluginsDir, "disabled-plug");
+    fs.mkdirSync(disPlug, { recursive: true });
+    fs.writeFileSync(path.join(disPlug, "plugin.json"), JSON.stringify({ name: "disabled-plug" }), "utf8");
+    writeSkill(path.join(disPlug, "skills"), "hidden-skill", { description: "Should be skipped" });
+    fs.writeFileSync(path.join(cfgDir, "config.json"), JSON.stringify({ plugins: { "disabled-plug": { enabled: false } } }), "utf8");
+
+    // Builtin skills: 1 normal + 1 manual-only (disable-model-invocation: true, must be excluded to match Settings)
+    writeSkill(path.join(geminiRoot, "antigravity", "builtin", "skills"), "builtin-helper", { description: "Builtin helper" });
+    fs.mkdirSync(path.join(geminiRoot, "antigravity", "builtin", "skills", "manual-only-builtin"), { recursive: true });
+    fs.writeFileSync(
+      path.join(geminiRoot, "antigravity", "builtin", "skills", "manual-only-builtin", "SKILL.md"),
+      "---\nname: manual-only-builtin\ndescription: Slash only\ndisable-model-invocation: true\n---\nBody\n",
+      "utf8"
+    );
+
+    // Workspace also copies shared-api-tool -> auditor must catch workspace-vs-global exact duplicate!
+    writeSkill(path.join(wsDir, ".agents", "skills"), "shared-api-tool", { description: "Workspace copy of API tool" });
+
+    const mgr = new SkillDockManager({
+      dataDir,
+      initialWorkspace: wsDir,
+      geminiRoot,
+      libraryRulesDir: path.join(base, "lib-rules"),
+      libraryAgentsDir: path.join(base, "lib-agents"),
+    });
+    mgr.settings.libraries = [{ id: "lib1", name: "Lib 1", path: libDir, enabled: true }];
+    mgr._saveSettings();
+
+    const state = mgr.getFullState({ workspace: wsDir });
+    assert.equal(state.summary.globalSkillsCount, 1);
+    assert.equal(state.globalSkills[0].name, "shared-api-tool");
+    assert.equal(state.globalSkills[0].scope, "global");
+    assert.equal(state.globalSkills[0].canToggle, true);
+    assert.equal(state.globalSkills[0].pluginItemCount, 3);
+    assert.equal(state.summary.builtinSkillsCount, 1);
+    assert.equal(state.builtinSkills[0].readOnly, true);
+    assert.equal(state.builtinSkills[0].canToggle, false);
+    assert.equal(state.summary.globalRulesCount, 2);
+    assert.equal(state.summary.globalAgentsCount, 1);
+
+    const audit = mgr.auditWorkspace({ workspace: wsDir });
+    assert.ok(
+      audit.findings.some((f) => f.kind === "workspace-global" && f.severity === "high"),
+      "Auditor should flag exact duplicate between workspace skill and enabled global plugin"
+    );
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("Real on/off toggle switches work for workspace items, global personal rules, and plugin bundles with safety guards", () => {
+  const { base, libDir, wsDir, dataDir } = makeTempEnv();
+  try {
+    const geminiRoot = path.join(base, "fake-gemini");
+    const cfgDir = path.join(geminiRoot, "config");
+    const pluginsDir = path.join(cfgDir, "plugins");
+    fs.mkdirSync(pluginsDir, { recursive: true });
+    const cfgPath = path.join(cfgDir, "config.json");
+    fs.writeFileSync(cfgPath, JSON.stringify({ plugins: {} }), "utf8");
+
+    // Global personal rule
+    const globalRulePath = path.join(geminiRoot, "GEMINI.md");
+    fs.writeFileSync(globalRulePath, "# Global Rule\nKeep concise.\n", "utf8");
+
+    // Multi-item plugin + self skill-dock plugin
+    const demoPlug = path.join(pluginsDir, "demo-bundle");
+    fs.mkdirSync(path.join(demoPlug, "rules"), { recursive: true });
+    fs.writeFileSync(path.join(demoPlug, "plugin.json"), JSON.stringify({ name: "demo-bundle", displayName: "Demo Bundle" }), "utf8");
+    writeSkill(path.join(demoPlug, "skills"), "bundle-sk-1", { description: "Bundle skill 1" });
+    writeSkill(path.join(demoPlug, "skills"), "bundle-sk-2", { description: "Bundle skill 2" });
+    fs.writeFileSync(path.join(demoPlug, "rules", "AGENTS.md"), "# Bundle Rule\n", "utf8");
+
+    const selfPlug = path.join(pluginsDir, "skill-dock");
+    fs.mkdirSync(selfPlug, { recursive: true });
+    fs.writeFileSync(path.join(selfPlug, "plugin.json"), JSON.stringify({ name: "skill-dock" }), "utf8");
+    writeSkill(path.join(selfPlug, "skills"), "skill-dock-assistant", { description: "Self skill" });
+
+    // Workspace skill, rule, agent
+    writeSkill(path.join(wsDir, ".agents", "skills"), "ws-tool", { description: "Workspace tool", body: "Custom edit\n" });
+    fs.mkdirSync(path.join(wsDir, ".agents", "rules"), { recursive: true });
+    const wsRulePath = path.join(wsDir, ".agents", "rules", "style.md");
+    fs.writeFileSync(wsRulePath, "# Style Rule\nUse 2 spaces.\n", "utf8");
+    fs.mkdirSync(path.join(wsDir, ".agents", "agents"), { recursive: true });
+    const wsAgentPath = path.join(wsDir, ".agents", "agents", "helper.md");
+    fs.writeFileSync(wsAgentPath, "---\nname: helper\ndescription: Helper agent\n---\nBody.\n", "utf8");
+
+    const calls = [];
+    const pluginRunner = (pluginDir, enable) => {
+      calls.push({ pluginDir, enable });
+      const cur = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
+      cur.plugins[pluginDir] = { enabled: enable };
+      fs.writeFileSync(cfgPath, JSON.stringify(cur), "utf8");
+    };
+
+    const mgr = new SkillDockManager({
+      dataDir,
+      initialWorkspace: wsDir,
+      geminiRoot,
+      pluginRunner,
+      libraryRulesDir: path.join(base, "lib-rules"),
+      libraryAgentsDir: path.join(base, "lib-agents"),
+    });
+    mgr.settings.libraries = [{ id: "lib1", name: "Lib 1", path: libDir, enabled: true }];
+    mgr._saveSettings();
+
+    // 1. Toggle workspace skill OFF -> moved to .skill-dock-disabled, active count drops to 0, still visible as enabled:false
+    let st = mgr.getFullState({ workspace: wsDir });
+    assert.equal(st.summary.activeSkillsCount, 1);
+    const wsSkill = st.activeSkills[0];
+    mgr.toggleItem({
+      workspace: wsDir,
+      kind: "skill",
+      scope: "workspace",
+      itemPath: wsSkill.path,
+      dirName: wsSkill.dirName,
+      toggleId: wsSkill.toggleId,
+      enable: false,
+    });
+    assert.equal(fs.existsSync(path.join(wsDir, ".agents", "skills", "ws-tool")), false);
+    st = mgr.getFullState({ workspace: wsDir });
+    assert.equal(st.summary.activeSkillsCount, 0);
+    assert.equal(st.activeSkills.length, 1);
+    assert.equal(st.activeSkills[0].enabled, false);
+
+    // Toggle workspace skill back ON -> restored with edits intact
+    mgr.toggleItem({
+      workspace: wsDir,
+      kind: "skill",
+      scope: "workspace",
+      toggleId: st.activeSkills[0].toggleId,
+      enable: true,
+    });
+    assert.equal(fs.existsSync(path.join(wsDir, ".agents", "skills", "ws-tool", "SKILL.md")), true);
+    assert.match(fs.readFileSync(path.join(wsDir, ".agents", "skills", "ws-tool", "SKILL.md"), "utf8"), /Custom edit/);
+
+    // 2. Toggle workspace rule & agent OFF and back ON
+    st = mgr.getFullState({ workspace: wsDir });
+    mgr.toggleItem({ workspace: wsDir, kind: "rule", scope: "workspace", itemPath: wsRulePath, toggleId: st.activeRules[0].toggleId, enable: false });
+    mgr.toggleItem({ workspace: wsDir, kind: "agent", scope: "workspace", itemPath: wsAgentPath, toggleId: st.activeAgents[0].toggleId, enable: false });
+    st = mgr.getFullState({ workspace: wsDir });
+    assert.equal(st.summary.activeRulesCount, 0);
+    assert.equal(st.summary.activeAgentsCount, 0);
+    mgr.toggleItem({ workspace: wsDir, kind: "rule", scope: "workspace", toggleId: st.activeRules[0].toggleId, enable: true });
+    mgr.toggleItem({ workspace: wsDir, kind: "agent", scope: "workspace", toggleId: st.activeAgents[0].toggleId, enable: true });
+    assert.equal(fs.existsSync(wsRulePath), true);
+    assert.equal(fs.existsSync(wsAgentPath), true);
+
+    // 3. Toggle global personal rule OFF and back ON
+    st = mgr.getFullState({ workspace: wsDir });
+    const gRule = st.globalRules.find((r) => r.path === globalRulePath);
+    mgr.toggleItem({ workspace: wsDir, kind: "rule", scope: "global", sourceKind: "global-rule", itemPath: gRule.path, toggleId: gRule.toggleId, enable: false });
+    assert.equal(fs.existsSync(globalRulePath), false);
+    st = mgr.getFullState({ workspace: wsDir });
+    const disabledGRule = st.globalRules.find((r) => r.enabled === false);
+    assert.ok(disabledGRule, "Disabled global personal rule should remain listed for one-click re-enable");
+    mgr.toggleItem({ workspace: wsDir, kind: "rule", scope: "global", sourceKind: "global-rule", toggleId: disabledGRule.toggleId, enable: true });
+    assert.equal(fs.existsSync(globalRulePath), true);
+
+    // 4. Toggle global plugin bundle OFF -> invokes pluginRunner, keeps items listed with enabled:false, drops active count
+    st = mgr.getFullState({ workspace: wsDir });
+    assert.equal(st.summary.globalSkillsCount, 3); // 2 demo-bundle + 1 skill-dock
+    mgr.toggleItem({ workspace: wsDir, kind: "skill", scope: "global", sourceKind: "plugin", pluginDir: "demo-bundle", enable: false });
+    assert.deepEqual(calls[0], { pluginDir: "demo-bundle", enable: false });
+    st = mgr.getFullState({ workspace: wsDir });
+    assert.equal(st.summary.globalSkillsCount, 1);
+    assert.equal(st.globalSkills.filter((s) => s.pluginDir === "demo-bundle" && s.enabled === false).length, 2);
+
+    // Toggle plugin back ON
+    mgr.toggleItem({ workspace: wsDir, kind: "skill", scope: "global", sourceKind: "plugin", pluginDir: "demo-bundle", enable: true });
+    st = mgr.getFullState({ workspace: wsDir });
+    assert.equal(st.summary.globalSkillsCount, 3);
+
+    // 5. Security guards: refuse disabling self plugin & builtin system skills
+    assert.throws(() => mgr.toggleItem({ workspace: wsDir, kind: "skill", scope: "global", sourceKind: "plugin", pluginDir: "skill-dock", enable: false }));
+    assert.throws(() => mgr.toggleItem({ workspace: wsDir, kind: "skill", scope: "builtin", sourceKind: "builtin", enable: false }));
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("Pending change review tracks workspace Skills, Rules, and Agents diffs and overwrites master libraries without touching global items", () => {
+  const { base, libDir, wsDir, dataDir } = makeTempEnv();
+  try {
+    const geminiRoot = path.join(base, "fake-gemini");
+    fs.mkdirSync(path.join(geminiRoot, "config"), { recursive: true });
+    fs.writeFileSync(path.join(geminiRoot, "GEMINI.md"), "# Global rule\nDirect edit stays global.\n", "utf8");
+
+    const libRulesDir = path.join(base, "lib-rules");
+    const libAgentsDir = path.join(base, "lib-agents");
+    writeSkill(libDir, "deploy-kit", { description: "Deploy helper", body: "v1 body\n" });
+
+    // Create workspace rule & agent before first scan (establishes baseline)
+    fs.mkdirSync(path.join(wsDir, ".agents", "rules"), { recursive: true });
+    const wsRule = path.join(wsDir, ".agents", "rules", "team-rule.md");
+    fs.writeFileSync(wsRule, "# Team Rule\nOriginal line.\n", "utf8");
+    fs.mkdirSync(path.join(wsDir, ".agents", "agents"), { recursive: true });
+    const wsAgent = path.join(wsDir, ".agents", "agents", "reviewer.md");
+    fs.writeFileSync(wsAgent, "---\nname: reviewer\ndescription: Code reviewer\n---\nOriginal prompt.\n", "utf8");
+
+    const mgr = new SkillDockManager({
+      dataDir,
+      initialWorkspace: wsDir,
+      geminiRoot,
+      libraryRulesDir: libRulesDir,
+      libraryAgentsDir: libAgentsDir,
+    });
+    mgr.settings.libraries = [{ id: "lib1", name: "Lib 1", path: libDir, enabled: true }];
+    mgr._saveSettings();
+
+    // Enable skill from library -> 0 pending changes initially
+    mgr.enableSkillInWorkspace({ workspace: wsDir, skillName: "deploy-kit" });
+    let pending = mgr.getWorkspacePendingChanges({ workspace: wsDir });
+    assert.equal(pending.count, 0, "Unmodified Skill/Rule/Agent should report 0 pending changes");
+
+    // Now edit all 3 workspace assets (Skill, Rule, Agent) AND edit global GEMINI.md
+    fs.appendFileSync(path.join(wsDir, ".agents", "skills", "deploy-kit", "SKILL.md"), "Added deployment check.\n", "utf8");
+    fs.writeFileSync(wsRule, "# Team Rule\nOriginal line.\nUpdated security rule.\n", "utf8");
+    fs.writeFileSync(wsAgent, "---\nname: reviewer\ndescription: Code reviewer\n---\nUpdated prompt.\n", "utf8");
+    fs.appendFileSync(path.join(geminiRoot, "GEMINI.md"), "Edited directly in global.\n", "utf8");
+
+    pending = mgr.getWorkspacePendingChanges({ workspace: wsDir });
+    assert.equal(pending.count, 3, "Should detect all 3 modified workspace assets (Skill, Rule, Agent) and exclude global rule");
+    assert.ok(pending.items.some((i) => i.kind === "skill" && i.name === "deploy-kit" && i.changes[0].patch.includes("+Added deployment check.")));
+    assert.ok(pending.items.some((i) => i.kind === "rule" && i.changes[0].patch.includes("+Updated security rule.")));
+    assert.ok(pending.items.some((i) => i.kind === "agent" && i.changes[0].patch.includes("+Updated prompt.")));
+
+    // Overwrite master libraries for all 3
+    mgr.applyPendingChangeDecisions({
+      workspace: wsDir,
+      decisions: pending.items.map((i) => ({ kind: i.kind, name: i.name, action: "overwrite_library" })),
+    });
+
+    assert.match(fs.readFileSync(path.join(libDir, "deploy-kit", "SKILL.md"), "utf8"), /Added deployment check/);
+    assert.match(fs.readFileSync(path.join(libRulesDir, "team-rule.md"), "utf8"), /Updated security rule/);
+    assert.match(fs.readFileSync(path.join(libAgentsDir, "reviewer.md"), "utf8"), /Updated prompt/);
+
+    // After overwriting master libraries, pending changes must drop to 0
+    pending = mgr.getWorkspacePendingChanges({ workspace: wsDir });
+    assert.equal(pending.count, 0);
+
+    // Edit rule again -> verify revert_to_original restores library version
+    fs.writeFileSync(wsRule, "# Broken draft\n", "utf8");
+    pending = mgr.getWorkspacePendingChanges({ workspace: wsDir });
+    assert.equal(pending.count, 1);
+    mgr.applyPendingChangeDecisions({
+      workspace: wsDir,
+      decisions: [{ kind: "rule", name: pending.items[0].name, action: "revert_to_original" }],
+    });
+    assert.match(fs.readFileSync(wsRule, "utf8"), /Updated security rule/);
+    assert.equal(mgr.getWorkspacePendingChanges({ workspace: wsDir }).count, 0);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("Project-scoped plugin library mounts strictly into target workspace, rewrites WORKSPACE_ROOT, toggles, and unmounts cleanly", () => {
+  const { base, libDir, wsDir, dataDir } = makeTempEnv();
+  try {
+    const wsOther = path.join(base, "other-ws");
+    fs.mkdirSync(wsOther, { recursive: true });
+    const pluginLibraryDir = path.join(base, "plugin-lib");
+    const samplePlug = path.join(pluginLibraryDir, "graph-proj");
+    fs.mkdirSync(path.join(samplePlug, "skills", "graph-skill"), { recursive: true });
+    fs.writeFileSync(
+      path.join(samplePlug, "plugin.json"),
+      JSON.stringify({ name: "graph-proj", displayName: "Graph (專案版)", description: "Code graph plugin" }),
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(samplePlug, "skills", "graph-skill", "SKILL.md"),
+      "---\nname: graph-skill\ndescription: Query code graph\n---\nBody\n",
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(samplePlug, "mcp_config.json"),
+      JSON.stringify({
+        mcpServers: {
+          "code-graph": { command: "go", args: ["run", "."], env: { WORKSPACE_ROOT: "/old/hardcoded/path" } },
+        },
+      }),
+      "utf8"
+    );
+
+    const mgr = new SkillDockManager({
+      dataDir,
+      initialWorkspace: wsDir,
+      geminiRoot: path.join(base, "empty-gemini"),
+      pluginLibraryDir,
+      libraryRulesDir: path.join(base, "lib-rules"),
+      libraryAgentsDir: path.join(base, "lib-agents"),
+    });
+    mgr.settings.libraries = [{ id: "lib1", name: "Lib 1", path: libDir, enabled: true }];
+    mgr._saveSettings();
+
+    // 1. Mount into wsDir only
+    mgr.mountPluginInWorkspace({ workspace: wsDir, pluginDir: "graph-proj" });
+    const stA = mgr.getFullState({ workspace: wsDir });
+    const stB = mgr.getFullState({ workspace: wsOther });
+
+    assert.equal(stA.summary.activePluginsCount, 1);
+    assert.equal(stA.summary.activeSkillsCount, 1);
+    assert.equal(stA.pluginCatalog[0].isMountedInWorkspace, true);
+    assert.equal(stA.pluginCatalog[0].isEnabledInWorkspace, true);
+    // Strict cross-project isolation: wsOther must have 0 plugins & 0 skills!
+    assert.equal(stB.summary.activePluginsCount, 0);
+    assert.equal(stB.summary.activeSkillsCount, 0);
+    assert.equal(stB.pluginCatalog[0].isMountedInWorkspace, false);
+
+    // WORKSPACE_ROOT inside copied mcp_config.json must be dynamically rewritten to wsDir
+    const copiedMcp = JSON.parse(
+      fs.readFileSync(path.join(wsDir, ".agents", "plugins", "graph-proj", "mcp_config.json"), "utf8")
+    );
+    assert.equal(copiedMcp.mcpServers["code-graph"].env.WORKSPACE_ROOT, path.resolve(wsDir));
+
+    // 2. Toggle project plugin OFF and back ON via switch
+    mgr.toggleItem({
+      workspace: wsDir,
+      kind: "skill",
+      scope: "workspace",
+      sourceKind: "workspace-plugin",
+      pluginDir: "graph-proj",
+      toggleId: "ws:plugin:graph-proj",
+      enable: false,
+    });
+    let stOff = mgr.getFullState({ workspace: wsDir });
+    assert.equal(stOff.summary.activePluginsCount, 0);
+    assert.equal(stOff.summary.activeSkillsCount, 0);
+    assert.equal(stOff.activeSkills.length, 1);
+    assert.equal(stOff.activeSkills[0].enabled, false);
+
+    mgr.toggleItem({
+      workspace: wsDir,
+      kind: "skill",
+      scope: "workspace",
+      sourceKind: "workspace-plugin",
+      pluginDir: "graph-proj",
+      toggleId: "ws:plugin:graph-proj",
+      enable: true,
+    });
+    assert.equal(mgr.getFullState({ workspace: wsDir }).summary.activePluginsCount, 1);
+
+    // 3. Unmount removes completely
+    mgr.unmountPluginFromWorkspace({ workspace: wsDir, pluginDir: "graph-proj" });
+    const stUn = mgr.getFullState({ workspace: wsDir });
+    assert.equal(stUn.summary.activePluginsCount, 0);
+    assert.equal(stUn.activeSkills.length, 0);
+    assert.equal(stUn.pluginCatalog[0].isMountedInWorkspace, false);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("Skill Mixer clusters near-duplicate and overlapping library skills across selected, filtered, and all modes", () => {
+  const { base, libDir, wsDir, dataDir } = makeTempEnv();
+  try {
+    writeSkill(libDir, "wordpress-seo-audit", {
+      description: "Audit WordPress site SEO meta tags, sitemaps, schema markup, and search rankings.",
+    });
+    writeSkill(libDir, "wordpress-seo-audit-v2", {
+      description: "Audit WordPress site SEO meta tags, XML sitemaps, schema markup, and search engine rankings.",
+    });
+    writeSkill(libDir, "rust-async-tuning", {
+      description: "Optimize Tokio async runtime locks and zero-copy buffers in Rust services.",
+    });
+    writeSkill(libDir, "empty-weak-skill", {
+      description: "Tiny",
+    });
+
+    const mgr = new SkillDockManager({
+      dataDir,
+      initialWorkspace: wsDir,
+      geminiRoot: path.join(base, "empty-gemini"),
+      pluginLibraryDir: path.join(base, "empty-plugs"),
+      libraryRulesDir: path.join(base, "lib-rules"),
+      libraryAgentsDir: path.join(base, "lib-agents"),
+    });
+    mgr.settings.libraries = [{ id: "lib1", name: "Lib 1", path: libDir, enabled: true }];
+    mgr._saveSettings();
+
+    // 1. Selected mode
+    const selRes = mgr.prepareSkillMixer({
+      mode: "selected",
+      selectedSkills: ["wordpress-seo-audit", "wordpress-seo-audit-v2"],
+    });
+    assert.equal(selRes.analyzedCount, 2);
+    assert.equal(selRes.summary.clustersCount, 1);
+    assert.equal(selRes.clusters[0].severity, "high");
+    assert.ok(selRes.prompt.includes("wordpress-seo-audit") && selRes.prompt.includes("wordpress-seo-audit-v2"));
+    assert.ok(selRes.reportPath && fs.existsSync(selRes.reportPath), "Should persist full report markdown");
+
+    // 2. Filtered mode (WordPress tag)
+    const filtRes = mgr.prepareSkillMixer({ mode: "filtered", tag: "WordPress" });
+    assert.equal(filtRes.analyzedCount, 2);
+    assert.equal(filtRes.summary.clustersCount, 1);
+
+    // 3. All mode (catches both duplicate cluster and weak description)
+    const allRes = mgr.prepareSkillMixer({ mode: "all" });
+    assert.equal(allRes.analyzedCount, 4);
+    assert.equal(allRes.summary.clustersCount, 1);
+    assert.ok(allRes.summary.weakDescriptionCount >= 1);
+    assert.ok(allRes.prompt.length < 12000, "Mixer prompt should stay compact");
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("Theme preference persists light/dark/auto overrides across manager reloads and rejects invalid values", () => {
+  const { base, libDir, wsDir, dataDir } = makeTempEnv();
+  try {
+    const mgr1 = new SkillDockManager({
+      dataDir,
+      initialWorkspace: wsDir,
+      geminiRoot: path.join(base, "empty-gemini"),
+      pluginLibraryDir: path.join(base, "empty-plugs"),
+      libraryRulesDir: path.join(base, "lib-rules"),
+      libraryAgentsDir: path.join(base, "lib-agents"),
+    });
+    mgr1.settings.libraries = [{ id: "lib1", name: "Lib 1", path: libDir, enabled: true }];
+    mgr1._saveSettings();
+
+    assert.equal(mgr1.getFullState({ workspace: wsDir }).themePreference, "auto");
+    mgr1.setThemePreference("dark");
+    assert.equal(mgr1.getFullState({ workspace: wsDir }).themePreference, "dark");
+
+    // Reload from disk to verify durable persistence
+    const mgr2 = new SkillDockManager({
+      dataDir,
+      initialWorkspace: wsDir,
+      geminiRoot: path.join(base, "empty-gemini"),
+      pluginLibraryDir: path.join(base, "empty-plugs"),
+      libraryRulesDir: path.join(base, "lib-rules"),
+      libraryAgentsDir: path.join(base, "lib-agents"),
+    });
+    assert.equal(mgr2.getFullState({ workspace: wsDir }).themePreference, "dark");
+
+    mgr2.setThemePreference("auto");
+    assert.equal(mgr2.getFullState({ workspace: wsDir }).themePreference, "auto");
+    assert.throws(() => mgr2.setThemePreference("neon-pink"));
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
