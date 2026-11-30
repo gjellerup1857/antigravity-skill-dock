@@ -731,6 +731,26 @@ async function main() {
 
   registerAppTool(
     server,
+    "dock_set_locale",
+    {
+      description: "Persist the user's UI language preference (en, zh-TW, zh-CN, ja, ko).",
+      inputSchema: {
+        locale: z.enum(["en", "zh-TW", "zh-CN", "ja", "ko"]),
+      },
+      _meta: APP_ONLY,
+    },
+    async (args) => {
+      try {
+        const result = manager.setLocale(args.locale);
+        return okResult("locale_saved", result);
+      } catch (err) {
+        return errResult(err);
+      }
+    }
+  );
+
+  registerAppTool(
+    server,
     "dock_manage_libraries",
     {
       description: "Add, toggle, or remove master skill library directories.",

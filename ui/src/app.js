@@ -3,6 +3,16 @@ import {
   applyHostStyleVariables,
 } from "@modelcontextprotocol/ext-apps";
 import { z } from "zod";
+import {
+  DEFAULT_LOCALE,
+  LOCALE_OPTIONS,
+  SPONSOR_CHANNELS,
+  normalizeLocale,
+  getHtmlLang,
+  translate,
+  translateTag,
+  translateSourceLabel,
+} from "./i18n.js";
 
 // Feature-detect native HTML <input type="checkbox" switch> per modern-web-guidance/switch
 if (typeof HTMLInputElement !== "undefined" && !("switch" in HTMLInputElement.prototype)) {
@@ -11,9 +21,20 @@ if (typeof HTMLInputElement !== "undefined" && !("switch" in HTMLInputElement.pr
 
 const app = new App({ name: "Skill Dock", version: "1.0.0" }, {});
 
+function readInitialLocale() {
+  try {
+    const saved = localStorage.getItem("sd-locale");
+    if (saved) return normalizeLocale(saved);
+  } catch {
+    // ignore storage restriction inside opaque iframe
+  }
+  return DEFAULT_LOCALE;
+}
+
 const store = {
   state: null,
   catalog: null,
+  locale: readInitialLocale(), // 'en' | 'zh-TW' | 'zh-CN' | 'ja' | 'ko'
   mainTab: "project", // 'project' | 'library'
   activeTab: "skills", // 'skills' | 'rules' | 'agents'
   activeScopeFilter: "all", // 'all' | 'workspace' | 'global' | 'system'
@@ -42,6 +63,12 @@ const store = {
 
 const $ = (id) => document.getElementById(id);
 const els = {
+  moreMenuBtn: $("more-menu-btn"),
+  moreMenuPopover: $("more-menu-popover"),
+  localeMenuList: $("locale-menu-list"),
+  menuSupportBtn: $("menu-support-btn"),
+  sponsorDialog: $("sponsor-dialog"),
+  sponsorList: $("sponsor-list"),
   themeSwitch: $("theme-switch"),
   wsSelect: $("ws-select"),
   auditBtn: $("audit-btn"),
@@ -107,6 +134,127 @@ const els = {
   toast: $("toast"),
 };
 
+function t(key, vars = null) {
+  return translate(store.locale, key, vars);
+}
+
+function tTag(tag) {
+  return translateTag(store.locale, tag);
+}
+
+function tSource(raw) {
+  return translateSourceLabel(store.locale, raw);
+}
+
+async function copyTextToClipboard(text) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {
+      // fallback below when iframe clipboard permission is restricted
+    }
+  }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  document.execCommand("copy");
+  ta.remove();
+}
+
+function renderLocaleMenu() {
+  if (!els.localeMenuList) return;
+  els.localeMenuList.innerHTML = LOCALE_OPTIONS.map((opt) => {
+    const active = store.locale === opt.code;
+    return `
+      <button type="button" class="locale-menu-item ${active ? "active" : ""}" role="menuitemradio" aria-checked="${active}" data-locale-pick="${escapeHtml(opt.code)}">
+        <span>${escapeHtml(opt.label)}</span>
+        <svg class="locale-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="20 6 9 17 4 12"></polyline>
+        </svg>
+      </button>
+    `;
+  }).join("");
+}
+
+function renderSponsorList() {
+  if (!els.sponsorList) return;
+  els.sponsorList.innerHTML = SPONSOR_CHANNELS.map(
+    (ch) => `
+      <div class="sponsor-card">
+        <span class="sponsor-badge ${escapeHtml(ch.colorClass)}" aria-hidden="true">${escapeHtml(ch.short)}</span>
+        <div class="sponsor-info">
+          <div class="sponsor-name-row">
+            <span class="sponsor-name">${escapeHtml(ch.name)}</span>
+            <span class="sponsor-network">${escapeHtml(ch.network)}</span>
+          </div>
+          <div class="sponsor-value">${escapeHtml(ch.value)}</div>
+        </div>
+        <button type="button" class="btn btn-xs sponsor-copy-btn" data-sponsor-copy="${escapeHtml(ch.id)}">${escapeHtml(t("sponsorCopy"))}</button>
+      </div>
+    `
+  ).join("");
+}
+
+function applyStaticI18n() {
+  document.documentElement.lang = getHtmlLang(store.locale);
+  for (const el of document.querySelectorAll("[data-i18n]")) {
+    el.textContent = t(el.dataset.i18n);
+  }
+  for (const el of document.querySelectorAll("[data-i18n-placeholder]")) {
+    el.placeholder = t(el.dataset.i18nPlaceholder);
+  }
+  for (const el of document.querySelectorAll("[data-i18n-title]")) {
+    el.title = t(el.dataset.i18nTitle);
+  }
+  for (const el of document.querySelectorAll("[data-i18n-aria]")) {
+    el.setAttribute("aria-label", t(el.dataset.i18nAria));
+  }
+  for (const el of document.querySelectorAll("[data-i18n-pagesize]")) {
+    el.textContent = t("pageSizeOption", { size: el.dataset.i18nPagesize });
+  }
+  renderLocaleMenu();
+  renderSponsorList();
+}
+
+function setMoreMenuOpen(open) {
+  if (!els.moreMenuPopover || !els.moreMenuBtn) return;
+  const next = Boolean(open);
+  els.moreMenuPopover.hidden = !next;
+  els.moreMenuBtn.setAttribute("aria-expanded", String(next));
+}
+
+async function applyLocale(nextLocale, { persist = false } = {}) {
+  const normalized = normalizeLocale(nextLocale);
+  store.locale = normalized;
+  applyStaticI18n();
+  if (store.state) {
+    renderAll();
+  } else {
+    els.activeSummary.textContent = t("totalTokensEst", { tokens: 0 });
+    updateMixerSelectionUi();
+  }
+  if (els.tagDialog?.open && store.editingTagSkill) {
+    els.tagDialogTitle.textContent = t("tagDialogTitleWithSkill", { name: store.editingTagSkill });
+    renderTagPresetGrid();
+  }
+  try {
+    localStorage.setItem("sd-locale", normalized);
+  } catch {
+    // ignore opaque iframe storage error
+  }
+  if (persist) {
+    try {
+      await callTool("dock_set_locale", { locale: normalized });
+    } catch {
+      // keep visual locale even if persistence fails
+    }
+  }
+}
+
 let toastTimer = null;
 function showToast(msg, isError = false) {
   els.toast.textContent = msg;
@@ -143,10 +291,10 @@ async function openFileInHost(absPath) {
       z.object({ isError: z.boolean().optional() }).passthrough()
     );
     if (res?.isError) {
-      showToast(`檔案位置：${absPath}`);
+      showToast(t("toastFilePath", { path: absPath }));
     }
   } catch {
-    showToast(`檔案位置：${absPath}`);
+    showToast(t("toastFilePath", { path: absPath }));
   }
 }
 
@@ -243,13 +391,13 @@ function tagClassFor(tag) {
 function renderTagsRowHtml(item, { editable = false } = {}) {
   const tags = Array.isArray(item.tags) && item.tags.length ? item.tags : ["其他"];
   const pills = tags
-    .map(
-      (t) =>
-        `<button type="button" class="${tagClassFor(t)}" data-tag-click="${escapeHtml(t)}" title="篩選總庫標籤：${escapeHtml(t)}">#${escapeHtml(t)}</button>`
-    )
+    .map((tg) => {
+      const display = tTag(tg);
+      return `<button type="button" class="${tagClassFor(tg)}" data-tag-click="${escapeHtml(tg)}" title="${escapeHtml(t("filterTagTitle", { tag: display }))}">#${escapeHtml(display)}</button>`;
+    })
     .join("");
   const editBtn = editable
-    ? `<button type="button" class="btn btn-xs btn-ghost" style="padding:1px 6px;font-size:10.5px;" data-action="edit-tags" data-skill="${escapeHtml(item.dirName)}" data-tags="${escapeHtml(JSON.stringify(tags))}" data-autotags="${escapeHtml(JSON.stringify(item.autoTags || tags))}" title="編輯或自訂標籤">編輯標籤</button>`
+    ? `<button type="button" class="btn btn-xs btn-ghost" style="padding:1px 6px;font-size:10.5px;" data-action="edit-tags" data-skill="${escapeHtml(item.dirName)}" data-tags="${escapeHtml(JSON.stringify(tags))}" data-autotags="${escapeHtml(JSON.stringify(item.autoTags || tags))}" title="${escapeHtml(t("btnEditTagsTitle"))}">${escapeHtml(t("btnEditTags"))}</button>`
     : "";
   return `<div class="tag-row">${pills}${editBtn}</div>`;
 }
@@ -257,16 +405,16 @@ function renderTagsRowHtml(item, { editable = false } = {}) {
 function syncBadgeHtml(status, changedCount) {
   if (status === "synced") return "";
   if (status === "modified")
-    return `<span class="badge badge-modified">有異動 (${changedCount})</span>`;
-  if (status === "local-only") return `<span class="badge badge-local">僅存於專案</span>`;
-  return `<span class="badge badge-danger">來源已遺失</span>`;
+    return `<span class="badge badge-modified">${escapeHtml(t("badgeModified", { count: changedCount }))}</span>`;
+  if (status === "local-only") return `<span class="badge badge-local">${escapeHtml(t("badgeLocalOnly"))}</span>`;
+  return `<span class="badge badge-danger">${escapeHtml(t("badgeSourceMissing"))}</span>`;
 }
 
 function formatWorkspaceLabel(entry) {
   const absPath = typeof entry === "string" ? entry : entry.path;
   const projectLabel = typeof entry === "string" ? "" : entry.label;
-  const clean = String(absPath || "").replace(/\/+$/, "");
-  const parts = clean.split("/");
+  const clean = String(absPath || "").replace(/[\\/]+$/, "");
+  const parts = clean.split(/[\\/]/);
   const base = parts[parts.length - 1] || clean;
   const parent = parts[parts.length - 2] || "";
   const title = projectLabel || base;
@@ -291,7 +439,7 @@ function renderWorkspaceHeader() {
   const pendingCount = st.pendingChangesSummary?.count ?? st.summary.unsyncedSkillsCount ?? 0;
   if (pendingCount > 0) {
     els.unsyncedBanner.hidden = false;
-    els.unsyncedText.innerHTML = `偵測到專案有 <strong>${pendingCount} 項異動</strong>（Skills / Rules / Agents），可檢視原始內容與差異並決定是否覆蓋總庫。`;
+    els.unsyncedText.innerHTML = t("bannerUnsyncedHtml", { count: pendingCount });
   } else {
     els.unsyncedBanner.hidden = true;
   }
@@ -299,6 +447,8 @@ function renderWorkspaceHeader() {
 
 function matchesActiveSearch(item, q) {
   if (!q) return true;
+  const rawTags = Array.isArray(item.tags) ? item.tags : [];
+  const localizedTags = rawTags.map((tg) => tTag(tg));
   const hay = [
     item.name,
     item.dirName,
@@ -307,7 +457,8 @@ function matchesActiveSearch(item, q) {
     item.sourceLabel,
     item.relPath,
     item.pluginDir,
-    ...(Array.isArray(item.tags) ? item.tags : []),
+    ...rawTags,
+    ...localizedTags,
   ]
     .filter(Boolean)
     .join(" ")
@@ -335,16 +486,20 @@ function renderSwitchHtml({
   const checkedAttr = enabled ? "checked" : "";
   const disabledAttr = canToggle ? "" : "disabled";
   const labelCls = canToggle ? "sd-switch-label" : "sd-switch-label is-disabled";
-  let title = enabled ? "點擊關閉此項目" : "點擊重新開啟此項目";
+  let title = enabled ? t("switchDisableTip") : t("switchEnableTip");
   if (!canToggle) {
     title =
       scope === "builtin"
-        ? "系統內建項目，無法關閉"
+        ? t("switchBuiltinLocked")
         : pluginDir === "skill-dock"
-        ? "Skill Dock 自身不可在此關閉，請至 Customizations 管理"
-        : "此來源不可直接切換";
+        ? t("switchSelfLocked")
+        : t("switchCannotToggle");
   } else if (pluginDir && pluginItemCount > 1) {
-    title = `${enabled ? "停用" : "啟用"}整個外掛「${sourceLabel.replace(/^(專案)?外掛:\s*/, "")}」（共 ${pluginItemCount} 項）`;
+    title = t("switchTogglePluginTip", {
+      verb: enabled ? t("verbDisable") : t("verbEnable"),
+      name: sourceLabel.replace(/^(專案)?外掛:\s*/, ""),
+      count: pluginItemCount,
+    });
   }
   const ariaRole = !("switch" in HTMLInputElement.prototype) ? `role="switch"` : "";
   return `
@@ -414,8 +569,8 @@ function renderActiveSection() {
     .reduce((acc, x) => acc + (x.tokensEst || 0), 0);
   els.activeSummary.textContent =
     store.activeScopeFilter === "system"
-      ? "總使用 0 tok (免計費)"
-      : `總使用 ~${scopedEnabledTokens.toLocaleString()} tok`;
+      ? t("totalTokensFree")
+      : t("totalTokensEst", { tokens: scopedEnabledTokens.toLocaleString() });
 
   for (const btn of document.querySelectorAll("[data-scope-filter]")) {
     btn.classList.toggle("active", btn.dataset.scopeFilter === store.activeScopeFilter);
@@ -428,8 +583,8 @@ function renderActiveSection() {
     const filtered = scopedSkills.filter((x) => matchesActiveSearch(x, q));
     if (!filtered.length) {
       els.activeList.innerHTML = q
-        ? `<div class="empty-state">找不到符合「${escapeHtml(store.activeQuery)}」的已掛載 Skill。</div>`
-        : `<div class="empty-state">目前篩選範圍下無已掛載 Skill。</div>`;
+        ? `<div class="empty-state">${escapeHtml(t("emptyActiveSkillsSearch", { query: store.activeQuery }))}</div>`
+        : `<div class="empty-state">${escapeHtml(t("emptyActiveSkills"))}</div>`;
       return;
     }
 
@@ -444,22 +599,22 @@ function renderActiveSection() {
           ? "item-card"
           : "item-card item-card-readonly";
         const scopeBadge = isWs
-          ? `<span class="badge badge-scope-project">專案</span>`
+          ? `<span class="badge badge-scope-project">${escapeHtml(t("badgeProject"))}</span>`
           : isSys
-          ? `<span class="badge badge-scope-system">系統</span>`
-          : `<span class="badge badge-readonly">全域</span>`;
+          ? `<span class="badge badge-scope-system">${escapeHtml(t("badgeSystem"))}</span>`
+          : `<span class="badge badge-readonly">${escapeHtml(t("badgeGlobal"))}</span>`;
         const srcBadge =
           !isSys && sk.sourceLabel
-            ? `<span class="badge badge-local">${escapeHtml(sk.sourceLabel)}</span>`
+            ? `<span class="badge badge-local">${escapeHtml(tSource(sk.sourceLabel))}</span>`
             : "";
         const isStandaloneWs = isWs && sk.sourceKind !== "workspace-plugin";
         const statusBadge = isEnabled && isStandaloneWs ? syncBadgeHtml(sk.syncStatus, sk.changedFileCount) : "";
-        const disabledBadge = !isEnabled ? `<span class="badge badge-neutral">已關閉</span>` : "";
+        const disabledBadge = !isEnabled ? `<span class="badge badge-neutral">${escapeHtml(t("badgeDisabled"))}</span>` : "";
         const diffBtn =
           isEnabled && isStandaloneWs && sk.syncStatus !== "synced"
-            ? `<button type="button" class="btn btn-xs btn-warning" data-action="diff-skill" data-skill="${escapeHtml(sk.dirName)}">差異</button>`
+            ? `<button type="button" class="btn btn-xs btn-warning" data-action="diff-skill" data-skill="${escapeHtml(sk.dirName)}">${escapeHtml(t("btnDiff"))}</button>`
             : "";
-        const tokenText = isSys ? `0 tok (免計費)` : `~${sk.tokensEst} tok`;
+        const tokenText = isSys ? t("itemTokensFree") : `~${sk.tokensEst} tok`;
         const switchHtml = renderSwitchHtml({
           kind: "skill",
           scope: isSys ? "builtin" : isWs ? "workspace" : "global",
@@ -472,7 +627,7 @@ function renderActiveSection() {
           toggleId: sk.toggleId || "",
           enabled: isEnabled,
           canToggle: sk.canToggle !== false,
-          labelText: `切換 ${sk.name}`,
+          labelText: t("toggleItemAria", { name: sk.name }),
         });
 
         return `
@@ -487,16 +642,16 @@ function renderActiveSection() {
               </div>
               <div class="item-actions">
                 ${diffBtn}
-                <button type="button" class="btn btn-xs btn-ghost" data-action="open-file" data-path="${escapeHtml(sk.skillMdPath)}" title="在側欄開啟 SKILL.md（全域項目編輯後直接儲存於原檔）">檢視</button>
+                <button type="button" class="btn btn-xs btn-ghost" data-action="open-file" data-path="${escapeHtml(sk.skillMdPath)}" title="${escapeHtml(t("viewSkillTitle"))}">${escapeHtml(t("btnView"))}</button>
                 ${switchHtml}
               </div>
             </div>
-            <div class="item-desc">${escapeHtml(sk.shortDescription || "(無描述)")}</div>
+            <div class="item-desc">${escapeHtml(sk.shortDescription || t("noDescription"))}</div>
             <div class="item-footer">
               <div class="item-footer-left">
                 ${renderTagsRowHtml(sk, { editable: isStandaloneWs && isEnabled })}
               </div>
-              <span class="item-token">${tokenText}</span>
+              <span class="item-token">${escapeHtml(tokenText)}</span>
             </div>
           </div>
         `;
@@ -506,10 +661,10 @@ function renderActiveSection() {
     const filtered = scopedRules.filter((x) => matchesActiveSearch(x, q));
     if (!filtered.length) {
       els.activeList.innerHTML = q
-        ? `<div class="empty-state">找不到符合「${escapeHtml(store.activeQuery)}」的已掛載 Rule。</div>`
+        ? `<div class="empty-state">${escapeHtml(t("emptyActiveRulesSearch", { query: store.activeQuery }))}</div>`
         : store.activeScopeFilter === "system"
-        ? `<div class="empty-state">系統內建無獨立 Rule 檔案。</div>`
-        : `<div class="empty-state">目前篩選範圍下無已掛載 Rule。</div>`;
+        ? `<div class="empty-state">${escapeHtml(t("emptyActiveRulesSystem"))}</div>`
+        : `<div class="empty-state">${escapeHtml(t("emptyActiveRules"))}</div>`;
       return;
     }
 
@@ -523,12 +678,12 @@ function renderActiveSection() {
           ? "item-card"
           : "item-card item-card-readonly";
         const scopeBadge = isWs
-          ? `<span class="badge badge-scope-project">專案</span>`
-          : `<span class="badge badge-readonly">全域</span>`;
+          ? `<span class="badge badge-scope-project">${escapeHtml(t("badgeProject"))}</span>`
+          : `<span class="badge badge-readonly">${escapeHtml(t("badgeGlobal"))}</span>`;
         const srcBadge =
-          r.sourceLabel ? `<span class="badge badge-local">${escapeHtml(r.sourceLabel)}</span>` : "";
-        const capBadge = r.over24KbCap ? `<span class="badge badge-danger">超過 24KB</span>` : "";
-        const disabledBadge = !isEnabled ? `<span class="badge badge-neutral">已關閉</span>` : "";
+          r.sourceLabel ? `<span class="badge badge-local">${escapeHtml(tSource(r.sourceLabel))}</span>` : "";
+        const capBadge = r.over24KbCap ? `<span class="badge badge-danger">${escapeHtml(t("badgeOver24Kb"))}</span>` : "";
+        const disabledBadge = !isEnabled ? `<span class="badge badge-neutral">${escapeHtml(t("badgeDisabled"))}</span>` : "";
         const switchHtml = renderSwitchHtml({
           kind: "rule",
           scope: isWs ? "workspace" : "global",
@@ -541,7 +696,7 @@ function renderActiveSection() {
           toggleId: r.toggleId || "",
           enabled: isEnabled,
           canToggle: r.canToggle !== false,
-          labelText: `切換 ${r.name}`,
+          labelText: t("toggleItemAria", { name: r.name }),
         });
 
         return `
@@ -555,11 +710,11 @@ function renderActiveSection() {
                 ${capBadge}
               </div>
               <div class="item-actions">
-                <button type="button" class="btn btn-xs btn-ghost" data-action="open-file" data-path="${escapeHtml(r.path)}" title="在側欄開啟規則檔（全域項目編輯後直接儲存於原檔）">檢視</button>
+                <button type="button" class="btn btn-xs btn-ghost" data-action="open-file" data-path="${escapeHtml(r.path)}" title="${escapeHtml(t("viewRuleTitle"))}">${escapeHtml(t("btnView"))}</button>
                 ${switchHtml}
               </div>
             </div>
-            <div class="item-desc">${escapeHtml(r.summary || "(空白檔案)")}</div>
+            <div class="item-desc">${escapeHtml(r.summary || t("emptyFile"))}</div>
             <div class="item-footer">
               <div class="item-footer-left">
                 <div class="item-meta"><span>${(r.bytes || 0).toLocaleString()} bytes</span></div>
@@ -574,10 +729,10 @@ function renderActiveSection() {
     const filtered = scopedAgents.filter((x) => matchesActiveSearch(x, q));
     if (!filtered.length) {
       els.activeList.innerHTML = q
-        ? `<div class="empty-state">找不到符合「${escapeHtml(store.activeQuery)}」的已掛載 Agent。</div>`
+        ? `<div class="empty-state">${escapeHtml(t("emptyActiveAgentsSearch", { query: store.activeQuery }))}</div>`
         : store.activeScopeFilter === "system"
-        ? `<div class="empty-state">系統內建無獨立自訂 Agent 檔案。</div>`
-        : `<div class="empty-state">目前篩選範圍下無已掛載 Agent。</div>`;
+        ? `<div class="empty-state">${escapeHtml(t("emptyActiveAgentsSystem"))}</div>`
+        : `<div class="empty-state">${escapeHtml(t("emptyActiveAgents"))}</div>`;
       return;
     }
 
@@ -591,11 +746,11 @@ function renderActiveSection() {
           ? "item-card"
           : "item-card item-card-readonly";
         const scopeBadge = isWs
-          ? `<span class="badge badge-scope-project">專案</span>`
-          : `<span class="badge badge-readonly">全域</span>`;
+          ? `<span class="badge badge-scope-project">${escapeHtml(t("badgeProject"))}</span>`
+          : `<span class="badge badge-readonly">${escapeHtml(t("badgeGlobal"))}</span>`;
         const srcBadge =
-          ag.sourceLabel ? `<span class="badge badge-local">${escapeHtml(ag.sourceLabel)}</span>` : "";
-        const disabledBadge = !isEnabled ? `<span class="badge badge-neutral">已關閉</span>` : "";
+          ag.sourceLabel ? `<span class="badge badge-local">${escapeHtml(tSource(ag.sourceLabel))}</span>` : "";
+        const disabledBadge = !isEnabled ? `<span class="badge badge-neutral">${escapeHtml(t("badgeDisabled"))}</span>` : "";
         const switchHtml = renderSwitchHtml({
           kind: "agent",
           scope: isWs ? "workspace" : "global",
@@ -608,7 +763,7 @@ function renderActiveSection() {
           toggleId: ag.toggleId || "",
           enabled: isEnabled,
           canToggle: ag.canToggle !== false,
-          labelText: `切換 ${ag.name}`,
+          labelText: t("toggleItemAria", { name: ag.name }),
         });
 
         return `
@@ -621,11 +776,11 @@ function renderActiveSection() {
                 ${disabledBadge}
               </div>
               <div class="item-actions">
-                <button type="button" class="btn btn-xs btn-ghost" data-action="open-file" data-path="${escapeHtml(ag.path)}" title="在側欄開啟 Agent 檔（全域項目編輯後直接儲存於原檔）">檢視</button>
+                <button type="button" class="btn btn-xs btn-ghost" data-action="open-file" data-path="${escapeHtml(ag.path)}" title="${escapeHtml(t("viewAgentTitle"))}">${escapeHtml(t("btnView"))}</button>
                 ${switchHtml}
               </div>
             </div>
-            <div class="item-desc">${escapeHtml(ag.shortDescription || "(無描述)")}</div>
+            <div class="item-desc">${escapeHtml(ag.shortDescription || t("noDescription"))}</div>
             <div class="item-footer">
               <div class="item-footer-left">
                 <div class="item-meta"><span>${escapeHtml(ag.relPath || "")}</span></div>
@@ -665,11 +820,17 @@ function renderPagination(totalMatched) {
 
   els.paginationBar.hidden = false;
   els.pageSizeSelect.value = String(store.pageSize);
-  els.paginationInfo.textContent = `第 ${cur} / ${totalPages} 頁 · 共 ${totalMatched.toLocaleString()} 筆`;
+  els.paginationInfo.textContent = t("paginationInfo", {
+    cur,
+    total: totalPages,
+    count: totalMatched.toLocaleString(),
+  });
 
   const nums = buildPageNumbers(cur, totalPages);
+  const prevLbl = escapeHtml(t("pagePrev"));
+  const nextLbl = escapeHtml(t("pageNext"));
   const parts = [
-    `<button type="button" class="page-btn" data-page="${cur - 1}" ${cur <= 1 ? "disabled" : ""} aria-label="上一頁">上一頁</button>`,
+    `<button type="button" class="page-btn" data-page="${cur - 1}" ${cur <= 1 ? "disabled" : ""} aria-label="${prevLbl}">${prevLbl}</button>`,
   ];
   for (const n of nums) {
     if (n === "…") {
@@ -682,19 +843,17 @@ function renderPagination(totalMatched) {
     }
   }
   parts.push(
-    `<button type="button" class="page-btn" data-page="${cur + 1}" ${cur >= totalPages ? "disabled" : ""} aria-label="下一頁">下一頁</button>`
+    `<button type="button" class="page-btn" data-page="${cur + 1}" ${cur >= totalPages ? "disabled" : ""} aria-label="${nextLbl}">${nextLbl}</button>`
   );
   els.paginationControls.innerHTML = parts.join("");
 }
 
 function updateMixerSelectionUi() {
   const selCount = store.mixerSelected.size;
-  els.mixerBtn.textContent = selCount > 0 ? `Skill Mixer (${selCount})` : "Skill Mixer";
+  els.mixerBtn.textContent = selCount > 0 ? t("btnMixerCount", { count: selCount }) : t("btnMixer");
   els.mixerClearSelBtn.hidden = selCount === 0;
   els.mixerSelectedInfo.textContent =
-    selCount > 0
-      ? `已選取 ${selCount} 個 Skill（跨頁保留），點右上「Skill Mixer」即可分析重複與合併`
-      : "可跨頁勾選多個 Skill，或直接點右上「Skill Mixer」分析總庫";
+    selCount > 0 ? t("mixerSelectedHint", { count: selCount }) : t("mixerDefaultHint");
 
   const pageItems = store.catalog?.items || [];
   if (!pageItems.length) {
@@ -716,7 +875,7 @@ function renderLibrarySection() {
   els.libTabSkills.setAttribute("aria-selected", String(store.libraryTab === "skills"));
   els.libTabPlugins.setAttribute("aria-selected", String(store.libraryTab === "plugins"));
   els.libTabSkills.textContent = `Skills(${cat.totalInLibraries})`;
-  els.libTabPlugins.textContent = `外掛套件(${pluginCatalog.length})`;
+  els.libTabPlugins.textContent = t("libTabPlugins", { count: pluginCatalog.length });
   updateMixerSelectionUi();
 
   if (store.libraryTab === "plugins") {
@@ -724,26 +883,29 @@ function renderLibrarySection() {
     els.paginationBar.hidden = true;
 
     if (!pluginCatalog.length) {
-      els.libraryList.innerHTML = `<div class="empty-state">外掛總庫（~/.skill-dock/plugin-library/）目前尚無外掛套件。</div>`;
+      els.libraryList.innerHTML = `<div class="empty-state">${escapeHtml(t("emptyPluginLibrary"))}</div>`;
       return;
     }
 
     els.libraryList.innerHTML = pluginCatalog
       .map((pl) => {
         const mcpBadge = pl.hasMcp
-          ? `<span class="badge badge-local">含 MCP (${escapeHtml((pl.mcpServers || []).join(", "))})</span>`
+          ? `<span class="badge badge-local">${escapeHtml(t("badgeWithMcp", { servers: (pl.mcpServers || []).join(", ") }))}</span>`
           : "";
         const countParts = [];
         if (pl.skillsCount) countParts.push(`${pl.skillsCount} Skills`);
         if (pl.rulesCount) countParts.push(`${pl.rulesCount} Rules`);
         if (pl.agentsCount) countParts.push(`${pl.agentsCount} Agents`);
         const preview = (pl.skillsPreview || []).length
-          ? `包含：${pl.skillsPreview.join("、")}${pl.skillsCount > pl.skillsPreview.length ? " 等" : ""}`
+          ? t("pluginIncludes", {
+              items: pl.skillsPreview.join(", "),
+              more: pl.skillsCount > pl.skillsPreview.length ? t("pluginIncludesMore") : "",
+            })
           : "";
         const actionArea = pl.isMountedInWorkspace
-          ? `<span class="badge badge-synced">${pl.isEnabledInWorkspace ? "本專案已掛載" : "本專案已停用"}</span>
-             <button type="button" class="btn btn-xs btn-danger" data-action="unmount-plugin" data-plugin="${escapeHtml(pl.dirName)}">卸載</button>`
-          : `<button type="button" class="btn btn-xs btn-primary" data-action="mount-plugin" data-plugin="${escapeHtml(pl.dirName)}">+ 掛載至本專案</button>`;
+          ? `<span class="badge badge-synced">${escapeHtml(pl.isEnabledInWorkspace ? t("badgeMounted") : t("badgeProjectDisabled"))}</span>
+             <button type="button" class="btn btn-xs btn-danger" data-action="unmount-plugin" data-plugin="${escapeHtml(pl.dirName)}">${escapeHtml(t("btnUnmount"))}</button>`
+          : `<button type="button" class="btn btn-xs btn-primary" data-action="mount-plugin" data-plugin="${escapeHtml(pl.dirName)}">${escapeHtml(t("btnMountToProject"))}</button>`;
 
         return `
           <div class="item-card">
@@ -751,11 +913,11 @@ function renderLibrarySection() {
               <div class="item-name-group">
                 <span class="item-name">${escapeHtml(pl.displayName)}</span>
                 ${mcpBadge}
-                <span class="badge badge-neutral">${escapeHtml(countParts.join(" · ") || "外掛")}</span>
+                <span class="badge badge-neutral">${escapeHtml(countParts.join(" · ") || t("badgePluginFallback"))}</span>
               </div>
               <div class="item-actions">${actionArea}</div>
             </div>
-            <div class="item-desc">${escapeHtml(pl.description || preview || "(無描述)")}</div>
+            <div class="item-desc">${escapeHtml(pl.description || preview || t("noDescription"))}</div>
             <div class="item-footer">
               <div class="item-footer-left">
                 ${preview ? `<div class="item-meta"><span>${escapeHtml(preview)}</span></div>` : ""}
@@ -773,7 +935,7 @@ function renderLibrarySection() {
   const enabledLibs = (st.libraries || []).filter((l) => l.enabled);
   const chipAllActive = store.libraryId === "" ? "active" : "";
   els.libraryChips.innerHTML =
-    `<button type="button" class="chip ${chipAllActive}" data-lib-filter="">全部總庫 (${cat.totalInLibraries})</button>` +
+    `<button type="button" class="chip ${chipAllActive}" data-lib-filter="">${escapeHtml(t("allLibrariesChip", { count: cat.totalInLibraries }))}</button>` +
     enabledLibs
       .map((l) => {
         const active = store.libraryId === l.id ? "active" : "";
@@ -784,19 +946,19 @@ function renderLibrarySection() {
   const tagCounts = cat.tagCounts || [];
   const allTagActive = store.selectedTag === "" ? "active" : "";
   els.tagChips.innerHTML =
-    `<button type="button" class="tag-chip ${allTagActive}" data-tag-filter="">全部標籤</button>` +
+    `<button type="button" class="tag-chip ${allTagActive}" data-tag-filter="">${escapeHtml(t("allTagsChip"))}</button>` +
     tagCounts
       .map((tc) => {
         const active = store.selectedTag === tc.tag ? "active" : "";
-        return `<button type="button" class="tag-chip ${active}" data-tag-filter="${escapeHtml(tc.tag)}">#${escapeHtml(tc.tag)} <span>${tc.count}</span></button>`;
+        return `<button type="button" class="tag-chip ${active}" data-tag-filter="${escapeHtml(tc.tag)}">#${escapeHtml(tTag(tc.tag))} <span>${tc.count}</span></button>`;
       })
       .join("");
 
   if (!cat.items.length) {
     els.libraryList.innerHTML =
       cat.totalInLibraries === 0
-        ? `<div class="empty-state"><strong>總庫目前為空</strong><br>請將您的 Skill 資料夾（每個資料夾內含 <code>SKILL.md</code>）放入 <code>~/.skill-dock/library/</code>，完成後點擊右上角「重新整理」即可開始搜尋與按需掛載。</div>`
-        : `<div class="empty-state">找不到符合條件的總庫 Skill，請嘗試不同關鍵字或切換標籤。</div>`;
+        ? `<div class="empty-state">${t("emptyLibraryOnboarding")}</div>`
+        : `<div class="empty-state">${escapeHtml(t("emptyLibraryNoMatch"))}</div>`;
     renderPagination(0);
     return;
   }
@@ -807,12 +969,12 @@ function renderLibrarySection() {
         .map((c) => `<span class="badge badge-neutral">${escapeHtml(c)}/</span>`)
         .join("");
       const actionBtn = it.isEnabledInWorkspace
-        ? `<span class="badge badge-synced">已啟用</span>`
-        : `<button type="button" class="btn btn-xs btn-primary" data-action="enable-skill" data-skill="${escapeHtml(it.dirName)}" data-lib="${escapeHtml(it.libraryId)}">+ 啟用至專案</button>`;
-      const alsoText = it.alsoIn?.length ? `（另見於 ${it.alsoIn.join("、")}）` : "";
+        ? `<span class="badge badge-synced">${escapeHtml(t("badgeEnabled"))}</span>`
+        : `<button type="button" class="btn btn-xs btn-primary" data-action="enable-skill" data-skill="${escapeHtml(it.dirName)}" data-lib="${escapeHtml(it.libraryId)}">${escapeHtml(t("btnEnableToProject"))}</button>`;
+      const alsoText = it.alsoIn?.length ? t("alsoInLibraries", { libs: it.alsoIn.join(", ") }) : "";
       const scoreHtml =
         store.query && it.score
-          ? `<span class="badge badge-local">相關度 ${it.score}</span>`
+          ? `<span class="badge badge-local">${escapeHtml(t("badgeRelevance", { score: it.score }))}</span>`
           : "";
       const isSelected = store.mixerSelected.has(it.dirName);
 
@@ -820,17 +982,17 @@ function renderLibrarySection() {
         <div class="item-card library-card-deferred ${isSelected ? "item-card-selected" : ""}">
           <div class="item-top">
             <div class="item-name-group">
-              <input type="checkbox" class="lib-select-chk" data-mixer-select="${escapeHtml(it.dirName)}" ${isSelected ? "checked" : ""} aria-label="選取 ${escapeHtml(it.name)} 加入 Skill Mixer">
+              <input type="checkbox" class="lib-select-chk" data-mixer-select="${escapeHtml(it.dirName)}" ${isSelected ? "checked" : ""} aria-label="${escapeHtml(t("selectForMixerAria", { name: it.name }))}">
               <span class="item-name">${escapeHtml(it.name)}</span>
               ${comps}
-              ${it.manualOnly ? `<span class="badge badge-neutral">手動</span>` : ""}
+              ${it.manualOnly ? `<span class="badge badge-neutral">${escapeHtml(t("badgeManual"))}</span>` : ""}
             </div>
             <div class="item-actions">
-              <button type="button" class="btn btn-xs btn-ghost" data-action="open-file" data-path="${escapeHtml(it.skillMdPath)}" title="預覽總庫 SKILL.md">預覽</button>
+              <button type="button" class="btn btn-xs btn-ghost" data-action="open-file" data-path="${escapeHtml(it.skillMdPath)}" title="${escapeHtml(t("previewSkillTitle"))}">${escapeHtml(t("btnPreview"))}</button>
               ${actionBtn}
             </div>
           </div>
-          <div class="item-desc">${escapeHtml(it.shortDescription || "(無描述)")}</div>
+          <div class="item-desc">${escapeHtml(it.shortDescription || t("noDescription"))}</div>
           <div class="item-footer">
             <div class="item-footer-left">
               ${renderTagsRowHtml(it, { editable: true })}
@@ -870,20 +1032,20 @@ function formatPatchHtml(patchText) {
 
 function openDiffDialog(diff) {
   store.currentDiff = diff;
-  els.diffTitle.textContent = `差異比對與覆蓋總庫：${diff.skillName}`;
+  els.diffTitle.textContent = t("diffTitleWithSkill", { name: diff.skillName });
   const libInfo = diff.libraryPath
-    ? `總庫原始路徑：<code>${escapeHtml(diff.libraryPath)}</code>`
-    : `此 Skill 目前<strong>僅存在於專案中</strong>，尚未收錄至總庫。`;
+    ? t("diffLibraryPath", { path: escapeHtml(diff.libraryPath) })
+    : t("diffLocalOnlyNote");
 
   els.diffMeta.innerHTML = `
     <div style="font-size:12px;color:var(--sd-text-muted);display:flex;flex-direction:column;gap:4px;">
-      <div>專案路徑：<code>${escapeHtml(diff.workspacePath)}</code></div>
+      <div>${t("diffWorkspacePath", { path: escapeHtml(diff.workspacePath) })}</div>
       <div>${libInfo}</div>
     </div>
   `;
 
   if (!diff.changes.length && diff.libraryPath) {
-    els.diffContent.innerHTML = `<div class="empty-state">專案內容與總庫原始檔完全一致（0 個檔案差異）。</div>`;
+    els.diffContent.innerHTML = `<div class="empty-state">${escapeHtml(t("diffIdentical"))}</div>`;
   } else {
     els.diffContent.innerHTML = diff.changes
       .map((ch) => {
@@ -902,17 +1064,17 @@ function openDiffDialog(diff) {
       .join("");
   }
 
-  const syncLabel = diff.libraryPath ? "覆蓋總庫原始檔" : "新增至總庫";
-  const syncAndDelLabel = diff.libraryPath ? "覆蓋總庫並移除專案版" : "新增至總庫並移除專案版";
+  const syncLabel = diff.libraryPath ? t("diffSyncOverwrite") : t("diffSyncAdd");
+  const syncAndDelLabel = diff.libraryPath ? t("diffSyncOverwriteRemove") : t("diffSyncAddRemove");
 
   els.diffFooter.innerHTML = `
-    <button type="button" class="btn btn-danger" data-diff-action="delete_only">刪除專案副本</button>
+    <button type="button" class="btn btn-danger" data-diff-action="delete_only">${escapeHtml(t("diffDeleteOnly"))}</button>
     <span class="spacer"></span>
-    <button type="button" class="btn" data-diff-action="cancel" autofocus>保留專案不覆蓋</button>
+    <button type="button" class="btn" data-diff-action="cancel" autofocus>${escapeHtml(t("diffKeepProject"))}</button>
     ${
       diff.hasDifferences
-        ? `<button type="button" class="btn btn-success" data-diff-action="sync_only">${syncLabel}</button>
-           <button type="button" class="btn btn-primary" data-diff-action="sync_and_remove">${syncAndDelLabel}</button>`
+        ? `<button type="button" class="btn btn-success" data-diff-action="sync_only">${escapeHtml(syncLabel)}</button>
+           <button type="button" class="btn btn-primary" data-diff-action="sync_and_remove">${escapeHtml(syncAndDelLabel)}</button>`
         : ""
     }
   `;
@@ -934,14 +1096,14 @@ async function openPendingChangesDialog({ pendingSwitchTo = null } = {}) {
       if (pendingSwitchTo) {
         await performWorkspaceSwitch(pendingSwitchTo);
       } else {
-        showToast("目前專案沒有尚未同步的異動項目。");
+        showToast(t("changesEmptyToast"));
       }
       return;
     }
 
     const headerNotice = pendingSwitchTo
-      ? `<div style="font-size:12px;color:var(--sd-text-muted);">切換專案前偵測到 <strong>${pending.items.length} 項異動</strong>（以下列示「原始內容 vs 本次異動內容」）。全域屬性項目編輯後已直接存於全域原始檔，不在此覆蓋清單。</div>`
-      : `<div style="font-size:12px;color:var(--sd-text-muted);">偵測到專案有 <strong>${pending.items.length} 項異動</strong>（以下列示「原始內容 vs 本次異動內容」），請選擇是否覆蓋總庫原始檔。全域屬性項目編輯後會直接保存在全域原始檔。</div>`;
+      ? `<div style="font-size:12px;color:var(--sd-text-muted);">${t("changesNoticeSwitch", { count: pending.items.length })}</div>`
+      : `<div style="font-size:12px;color:var(--sd-text-muted);">${t("changesNoticeDefault", { count: pending.items.length })}</div>`;
 
     const kindLabel = (k) => (k === "skill" ? "Skill" : k === "rule" ? "Rule" : "Agent");
 
@@ -953,10 +1115,10 @@ async function openPendingChangesDialog({ pendingSwitchTo = null } = {}) {
           store.changeDecisions.set(item.id, { kind: item.kind, name: item.name, action: defaultAct });
           const statusText =
             item.status === "local-only"
-              ? "專案新建（尚未收錄總庫）"
+              ? t("changeStatusLocalOnly")
               : item.hasLibraryOriginal
-              ? "與總庫原始檔不同"
-              : "與工作階段原始內容不同";
+              ? t("changeStatusDiffLib")
+              : t("changeStatusDiffSession");
           const diffHtml = (item.changes || [])
             .map(
               (ch) => `
@@ -977,25 +1139,25 @@ async function openPendingChangesDialog({ pendingSwitchTo = null } = {}) {
                 <div class="item-name-group">
                   <span class="badge badge-scope-project">${kindLabel(item.kind)}</span>
                   <span class="item-name">${escapeHtml(item.displayName || item.name)}</span>
-                  <span class="badge badge-modified">${statusText}</span>
+                  <span class="badge badge-modified">${escapeHtml(statusText)}</span>
                 </div>
-                <select class="select-sm" data-change-select="${escapeHtml(item.id)}" aria-label="${escapeHtml(item.name)} 異動處理">
-                  <option value="overwrite_library" selected>覆蓋總庫原始檔（保留專案版）</option>
-                  <option value="overwrite_and_remove">覆蓋總庫並移除專案副本</option>
+                <select class="select-sm" data-change-select="${escapeHtml(item.id)}" aria-label="${escapeHtml(t("changeActionAria", { name: item.name }))}">
+                  <option value="overwrite_library" selected>${escapeHtml(t("changeOptOverwrite"))}</option>
+                  <option value="overwrite_and_remove">${escapeHtml(t("changeOptOverwriteRemove"))}</option>
                   ${
                     item.hasLibraryOriginal || item.status === "modified-local"
-                      ? `<option value="revert_to_original">還原為原始內容</option>`
+                      ? `<option value="revert_to_original">${escapeHtml(t("changeOptRevert"))}</option>`
                       : ""
                   }
-                  <option value="keep_project">不覆蓋總庫，保留專案現狀</option>
+                  <option value="keep_project">${escapeHtml(t("changeOptKeep"))}</option>
                 </select>
               </div>
               <div class="item-meta">
-                <span>專案：${escapeHtml(item.workspacePath)}</span>
-                ${item.libraryPath ? `<span>· 總庫：${escapeHtml(item.libraryPath)}</span>` : ""}
+                <span>${escapeHtml(t("changeMetaProject", { path: item.workspacePath }))}</span>
+                ${item.libraryPath ? `<span>${escapeHtml(t("changeMetaLibrary", { path: item.libraryPath }))}</span>` : ""}
               </div>
               <details class="change-diff-details" ${idx === 0 ? "open" : ""}>
-                <summary>檢視本次異動內容與原始內容對照（${item.changesCount} 檔）</summary>
+                <summary>${escapeHtml(t("changeDetailsSummary", { count: item.changesCount }))}</summary>
                 <div style="display:flex;flex-direction:column;gap:6px;margin-top:6px;">${diffHtml}</div>
               </details>
             </div>
@@ -1004,10 +1166,10 @@ async function openPendingChangesDialog({ pendingSwitchTo = null } = {}) {
         .join("");
 
     els.changesFooter.innerHTML = `
-      <button type="button" class="btn btn-xs" data-changes-action="dismiss">${pendingSwitchTo ? "略過並切換專案" : "暫時略過"}</button>
+      <button type="button" class="btn btn-xs" data-changes-action="dismiss">${escapeHtml(pendingSwitchTo ? t("changeBtnSkipSwitch") : t("changeBtnSkip"))}</button>
       <span class="spacer"></span>
-      <form method="dialog"><button type="submit" class="btn" autofocus>取消</button></form>
-      <button type="button" class="btn btn-primary" data-changes-action="apply">${pendingSwitchTo ? "套用並切換專案" : "套用所選處理"}</button>
+      <form method="dialog"><button type="submit" class="btn" autofocus>${escapeHtml(t("btnCancel"))}</button></form>
+      <button type="button" class="btn btn-primary" data-changes-action="apply">${escapeHtml(pendingSwitchTo ? t("changeBtnApplySwitch") : t("changeBtnApply"))}</button>
     `;
 
     els.changesDialog.returnValue = "";
@@ -1021,7 +1183,7 @@ async function maybeAutoOpenPendingChanges() {
   const summary = store.state?.pendingChangesSummary;
   if (!summary || summary.count <= 0 || summary.dismissed) return;
   if (!summary.fingerprint || summary.fingerprint === store.autoPromptedFingerprint) return;
-  if (els.changesDialog.open || els.auditDialog.open || els.diffDialog.open) return;
+  if (els.changesDialog.open || els.auditDialog.open || els.diffDialog.open || els.sponsorDialog.open) return;
   store.autoPromptedFingerprint = summary.fingerprint;
   await openPendingChangesDialog({ pendingSwitchTo: null });
 }
@@ -1033,7 +1195,7 @@ async function performWorkspaceSwitch(targetWs) {
   els.activeSearchInput.value = "";
   await searchCatalog({ resetPage: true, scrollTop: true });
   renderAll();
-  showToast(`已切換專案：${res.state.workspace}`);
+  showToast(t("toastSwitchedWs", { path: res.state.workspace }));
   await maybeAutoOpenPendingChanges();
 }
 
@@ -1057,11 +1219,14 @@ async function executeToggleSwitch(checkboxEl, payload) {
     store.state = res.state;
     await searchCatalog({ resetPage: false, scrollTop: false });
     renderAll();
-    const stateLabel = payload.enable ? "已開啟" : "已關閉";
+    const stateLabel = payload.enable ? t("toastStateOn") : t("toastStateOff");
     showToast(
       res.toggled === "plugin" || res.toggled === "workspace-plugin"
-        ? `${stateLabel}外掛：${payload.sourceLabel.replace(/^(專案)?外掛:\s*/, "") || payload.pluginDir}`
-        : `${stateLabel}：${payload.dirName || payload.toggleId}`
+        ? t("toastToggledPlugin", {
+            state: stateLabel,
+            name: payload.sourceLabel.replace(/^(專案)?外掛:\s*/, "") || payload.pluginDir,
+          })
+        : t("toastToggledItem", { state: stateLabel, name: payload.dirName || payload.toggleId })
     );
   } catch (err) {
     checkboxEl.checked = !payload.enable;
@@ -1081,17 +1246,17 @@ function openAuditDialog(audit) {
     ? audit.findings
         .map((f) => {
           const sevCls = f.severity === "high" ? "badge-danger" : f.severity === "medium" ? "badge-modified" : "badge-local";
-          const sevLbl = f.severity === "high" ? "高" : f.severity === "medium" ? "中" : "建議";
+          const sevLbl = f.severity === "high" ? t("auditSevHigh") : f.severity === "medium" ? t("auditSevMedium") : t("auditSevLow");
           return `
             <div class="audit-finding sev-${escapeHtml(f.severity)}">
               <div class="item-top">
                 <div class="item-name-group">
-                  <span class="badge ${sevCls}">${sevLbl}</span>
+                  <span class="badge ${sevCls}">${escapeHtml(sevLbl)}</span>
                   <span class="item-name">${escapeHtml(f.target)}</span>
                 </div>
                 ${
                   f.path
-                    ? `<button type="button" class="btn btn-xs btn-ghost" data-action="open-file" data-path="${escapeHtml(f.path)}">檢視檔案</button>`
+                    ? `<button type="button" class="btn btn-xs btn-ghost" data-action="open-file" data-path="${escapeHtml(f.path)}">${escapeHtml(t("btnViewFile"))}</button>`
                     : ""
                 }
               </div>
@@ -1101,26 +1266,26 @@ function openAuditDialog(audit) {
           `;
         })
         .join("")
-    : `<div class="empty-state">本地靜態預檢無明顯紅燈，仍可傳送給左側 Antigravity 進行深層語意重疊與矛盾審查。</div>`;
+    : `<div class="empty-state">${escapeHtml(t("auditNoFindings"))}</div>`;
 
   const surfaceHint = !canSendMessage
-    ? `<div class="unsynced-banner" style="padding:7px 10px;"><div>目前為側邊欄全頁模式（未連結特定對話）。請從右側輔助面板 <strong>+ → Skill Dock</strong> 開啟即可直接傳送至左側對話，或點下方「複製優化指令」手動貼入對話框。</div></div>`
+    ? `<div class="unsynced-banner" style="padding:7px 10px;"><div>${t("auditSurfaceHint")}</div></div>`
     : "";
 
   els.auditBody.innerHTML = `
-    <div style="font-size:12px;color:var(--sd-text-muted);">專案：<code>${escapeHtml(s.workspace)}</code></div>
+    <div style="font-size:12px;color:var(--sd-text-muted);">${t("auditProjectLabel", { path: escapeHtml(s.workspace) })}</div>
     ${surfaceHint}
     <div class="audit-kpi-grid">
-      <div class="audit-kpi"><span class="audit-kpi-label">Skills (專+全)</span><span class="audit-kpi-val">${s.skillsCount}+${s.globalSkillsCount || 0}</span></div>
-      <div class="audit-kpi"><span class="audit-kpi-label">Rules (專+全)</span><span class="audit-kpi-val">${s.rulesCount}+${s.globalRulesCount || 0}</span></div>
-      <div class="audit-kpi"><span class="audit-kpi-label">Agents (專+全)</span><span class="audit-kpi-val">${s.agentsCount}+${s.globalAgentsCount || 0}</span></div>
-      <div class="audit-kpi"><span class="audit-kpi-label">估算 Token</span><span class="audit-kpi-val">~${s.totalTokensEst.toLocaleString()}</span></div>
-      <div class="audit-kpi"><span class="audit-kpi-label">預檢疑點</span><span class="audit-kpi-val">${s.findingsCount}</span></div>
+      <div class="audit-kpi"><span class="audit-kpi-label">${escapeHtml(t("auditKpiSkills"))}</span><span class="audit-kpi-val">${s.skillsCount}+${s.globalSkillsCount || 0}</span></div>
+      <div class="audit-kpi"><span class="audit-kpi-label">${escapeHtml(t("auditKpiRules"))}</span><span class="audit-kpi-val">${s.rulesCount}+${s.globalRulesCount || 0}</span></div>
+      <div class="audit-kpi"><span class="audit-kpi-label">${escapeHtml(t("auditKpiAgents"))}</span><span class="audit-kpi-val">${s.agentsCount}+${s.globalAgentsCount || 0}</span></div>
+      <div class="audit-kpi"><span class="audit-kpi-label">${escapeHtml(t("auditKpiTokens"))}</span><span class="audit-kpi-val">~${s.totalTokensEst.toLocaleString()}</span></div>
+      <div class="audit-kpi"><span class="audit-kpi-label">${escapeHtml(t("auditKpiFindings"))}</span><span class="audit-kpi-val">${s.findingsCount}</span></div>
     </div>
-    <div style="font-weight:700;font-size:12px;">本地靜態預檢結果（含跨層級專案↔全域重複檢查）</div>
+    <div style="font-weight:700;font-size:12px;">${escapeHtml(t("auditFindingsHeading"))}</div>
     <div class="clean-card-stack">${findingsHtml}</div>
     <details>
-      <summary style="cursor:pointer;font-size:12px;font-weight:600;color:var(--sd-text-muted);">預覽將傳送給 Antigravity 的精煉優化指令</summary>
+      <summary style="cursor:pointer;font-size:12px;font-weight:600;color:var(--sd-text-muted);">${escapeHtml(t("auditPreviewSummary"))}</summary>
       <pre class="audit-prompt-preview">${escapeHtml(audit.prompt)}</pre>
     </details>
   `;
@@ -1130,17 +1295,17 @@ function openAuditDialog(audit) {
     (s.globalSkillsCount || 0) + (s.globalRulesCount || 0) + (s.globalAgentsCount || 0);
   const emptyDisabled = totalAssets === 0 ? "disabled" : "";
   els.auditFooter.innerHTML = `
-    <button type="button" class="btn btn-xs" data-audit-action="copy" ${emptyDisabled}>複製優化指令</button>
+    <button type="button" class="btn btn-xs" data-audit-action="copy" ${emptyDisabled}>${escapeHtml(t("auditBtnCopy"))}</button>
     ${
       canUpdateContext
-        ? `<button type="button" class="btn btn-xs" data-audit-action="attach" ${emptyDisabled}>附加至輸入框</button>`
+        ? `<button type="button" class="btn btn-xs" data-audit-action="attach" ${emptyDisabled}>${escapeHtml(t("auditBtnAttach"))}</button>`
         : ""
     }
     <span class="spacer"></span>
-    <form method="dialog"><button type="submit" class="btn" autofocus>關閉</button></form>
+    <form method="dialog"><button type="submit" class="btn" autofocus>${escapeHtml(t("btnClose"))}</button></form>
     ${
       canSendMessage
-        ? `<button type="button" class="btn btn-primary" data-audit-action="send" ${emptyDisabled}>傳送至左側對話執行優化</button>`
+        ? `<button type="button" class="btn btn-primary" data-audit-action="send" ${emptyDisabled}>${escapeHtml(t("auditBtnSend"))}</button>`
         : ""
     }
   `;
@@ -1169,26 +1334,26 @@ async function loadAndRenderMixer(mode, { openModal = false } = {}) {
     const canUpdateContext = Boolean(caps.updateModelContext);
 
     const modeBar = `
-      <div class="mixer-mode-bar" role="group" aria-label="選擇 Skill Mixer 分析範圍">
-        <button type="button" class="chip ${safeMode === "selected" ? "active" : ""}" data-mixer-mode="selected">已選取 (${selCount})</button>
-        <button type="button" class="chip ${safeMode === "all" ? "active" : ""}" data-mixer-mode="all">總庫 (${libTotal})</button>
+      <div class="mixer-mode-bar" role="group" aria-label="${escapeHtml(t("mixerScopeAria"))}">
+        <button type="button" class="chip ${safeMode === "selected" ? "active" : ""}" data-mixer-mode="selected">${escapeHtml(t("mixerModeSelected", { count: selCount }))}</button>
+        <button type="button" class="chip ${safeMode === "all" ? "active" : ""}" data-mixer-mode="all">${escapeHtml(t("mixerModeAll", { count: libTotal }))}</button>
       </div>
     `;
 
     const surfaceHint = !canSendMessage
-      ? `<div class="unsynced-banner" style="padding:7px 10px;"><div>目前為側邊欄全頁模式（未連結特定對話）。請從右側輔助面板 <strong>+ → Skill Dock</strong> 開啟即可直接傳送至左側對話，或點下方「複製分析指令」貼入對話框。</div></div>`
+      ? `<div class="unsynced-banner" style="padding:7px 10px;"><div>${t("mixerSurfaceHint")}</div></div>`
       : "";
 
     let detailHtml = "";
     if (mixer.analyzedCount === 0) {
-      detailHtml = `<div class="empty-state">尚未選取任何 Skill。請切換為「總庫」，或關閉視窗先勾選您想合併比較的 Skills。</div>`;
+      detailHtml = `<div class="empty-state">${escapeHtml(t("mixerEmptySelection"))}</div>`;
     } else {
       const clustersHtml = mixer.clusters.length
         ? mixer.clusters
             .slice(0, 12)
             .map((c, idx) => {
               const sevCls = c.severity === "high" ? "badge-danger" : c.severity === "medium" ? "badge-modified" : "badge-local";
-              const sevLbl = c.severity === "high" ? "高重複" : c.severity === "medium" ? "中重疊" : "疑似重疊";
+              const sevLbl = c.severity === "high" ? t("mixerSevHigh") : c.severity === "medium" ? t("mixerSevMedium") : t("mixerSevLow");
               const membersHtml = c.members
                 .slice(0, 6)
                 .map(
@@ -1198,7 +1363,7 @@ async function loadAndRenderMixer(mode, { openModal = false } = {}) {
                       <span class="mixer-member-name">${escapeHtml(m.dirName)}</span>
                       <span class="mixer-member-meta">${escapeHtml(m.libraryName)} · ~${m.tokensEst} tok</span>
                     </div>
-                    <button type="button" class="btn btn-xs btn-ghost" data-action="open-file" data-path="${escapeHtml(m.skillMdPath)}">檢視</button>
+                    <button type="button" class="btn btn-xs btn-ghost" data-action="open-file" data-path="${escapeHtml(m.skillMdPath)}">${escapeHtml(t("btnView"))}</button>
                   </div>
                 `
                 )
@@ -1206,32 +1371,32 @@ async function loadAndRenderMixer(mode, { openModal = false } = {}) {
               return `
                 <article class="mixer-cluster">
                   <div class="mixer-card-eyebrow">
-                    <span class="badge ${sevCls}">${sevLbl} · ${c.percent}%</span>
+                    <span class="badge ${sevCls}">${escapeHtml(sevLbl)} · ${c.percent}%</span>
                     <span>${escapeHtml(c.reasons.join(" / "))}</span>
                   </div>
-                  <div class="mixer-card-title">群組 ${idx + 1} · ${c.count} 個 Skills</div>
-                  ${c.sharedKeywords.length ? `<div class="mixer-card-sub">共同關鍵詞：${escapeHtml(c.sharedKeywords.join("、"))}</div>` : ""}
+                  <div class="mixer-card-title">${escapeHtml(t("mixerClusterTitle", { index: idx + 1, count: c.count }))}</div>
+                  ${c.sharedKeywords.length ? `<div class="mixer-card-sub">${escapeHtml(t("mixerSharedKeywords", { keywords: c.sharedKeywords.join(", ") }))}</div>` : ""}
                   <div class="mixer-member-list">${membersHtml}</div>
                 </article>
               `;
             })
             .join("")
-        : `<div class="empty-state">本地預篩未偵測到高度字面重複群組，仍可傳送給左側 Antigravity 進行深層語意合併與精簡評估。</div>`;
+        : `<div class="empty-state">${escapeHtml(t("mixerNoClusters"))}</div>`;
 
       detailHtml = `
         <div class="audit-kpi-grid">
-          <div class="audit-kpi"><span class="audit-kpi-label">掃描總數</span><span class="audit-kpi-val">${s.analyzedCount}</span></div>
-          <div class="audit-kpi"><span class="audit-kpi-label">候選重複群組</span><span class="audit-kpi-val">${s.clustersCount}</span></div>
-          <div class="audit-kpi"><span class="audit-kpi-label">高重複群組</span><span class="audit-kpi-val">${s.highDupClustersCount}</span></div>
-          <div class="audit-kpi"><span class="audit-kpi-label">預估可整併移除</span><span class="audit-kpi-val">~${s.estimatedRemovableSkills}</span></div>
+          <div class="audit-kpi"><span class="audit-kpi-label">${escapeHtml(t("mixerKpiScanned"))}</span><span class="audit-kpi-val">${s.analyzedCount}</span></div>
+          <div class="audit-kpi"><span class="audit-kpi-label">${escapeHtml(t("mixerKpiClusters"))}</span><span class="audit-kpi-val">${s.clustersCount}</span></div>
+          <div class="audit-kpi"><span class="audit-kpi-label">${escapeHtml(t("mixerKpiHighDup"))}</span><span class="audit-kpi-val">${s.highDupClustersCount}</span></div>
+          <div class="audit-kpi"><span class="audit-kpi-label">${escapeHtml(t("mixerKpiRemovable"))}</span><span class="audit-kpi-val">~${s.estimatedRemovableSkills}</span></div>
         </div>
         <div style="font-size:11.5px;color:var(--sd-text-muted);">
-          範圍：${escapeHtml(mixer.filterSummary || safeMode)}（耗時 ${mixer.elapsedMs}ms${mixer.reportPath ? ` · 完整明細已存檔` : ""}）
+          ${escapeHtml(t("mixerScopeMeta", { scope: mixer.filterSummary || safeMode, ms: mixer.elapsedMs, saved: mixer.reportPath ? t("mixerReportSaved") : "" }))}
         </div>
-        <div style="font-weight:700;font-size:12px;">預篩候選重複／合併群組（前 ${Math.min(12, mixer.clusters.length)} / ${mixer.clusters.length} 組）</div>
+        <div style="font-weight:700;font-size:12px;">${escapeHtml(t("mixerClustersHeading", { shown: Math.min(12, mixer.clusters.length), total: mixer.clusters.length }))}</div>
         <div class="clean-card-stack">${clustersHtml}</div>
         <details>
-          <summary style="cursor:pointer;font-size:12px;font-weight:600;color:var(--sd-text-muted);">預覽將傳送給左側對話的精煉 Skill Mixer 指令</summary>
+          <summary style="cursor:pointer;font-size:12px;font-weight:600;color:var(--sd-text-muted);">${escapeHtml(t("mixerPreviewSummary"))}</summary>
           <pre class="audit-prompt-preview">${escapeHtml(mixer.prompt)}</pre>
         </details>
       `;
@@ -1241,17 +1406,17 @@ async function loadAndRenderMixer(mode, { openModal = false } = {}) {
 
     const disabledAttr = mixer.analyzedCount === 0 ? "disabled" : "";
     els.mixerFooter.innerHTML = `
-      <button type="button" class="btn btn-xs" data-mixer-action="copy" ${disabledAttr}>複製分析指令</button>
+      <button type="button" class="btn btn-xs" data-mixer-action="copy" ${disabledAttr}>${escapeHtml(t("mixerBtnCopy"))}</button>
       ${
         canUpdateContext
-          ? `<button type="button" class="btn btn-xs" data-mixer-action="attach" ${disabledAttr}>附加至輸入框</button>`
+          ? `<button type="button" class="btn btn-xs" data-mixer-action="attach" ${disabledAttr}>${escapeHtml(t("mixerBtnAttach"))}</button>`
           : ""
       }
       <span class="spacer"></span>
-      <form method="dialog"><button type="submit" class="btn" autofocus>關閉</button></form>
+      <form method="dialog"><button type="submit" class="btn" autofocus>${escapeHtml(t("btnClose"))}</button></form>
       ${
         canSendMessage
-          ? `<button type="button" class="btn btn-primary" data-mixer-action="send" ${disabledAttr}>傳送至左側對話分析</button>`
+          ? `<button type="button" class="btn btn-primary" data-mixer-action="send" ${disabledAttr}>${escapeHtml(t("mixerBtnSend"))}</button>`
           : ""
       }
     `;
@@ -1351,28 +1516,19 @@ els.mixerFooter.addEventListener("click", async (e) => {
         content: [{ type: "text", text: promptText }],
       });
       if (res?.isError) {
-        throw new Error("宿主拒絕傳送訊息，請改用「複製分析指令」貼入對話框。");
+        throw new Error(t("toastMixerSendRejected"));
       }
       els.mixerDialog.close("sent");
-      showToast("已傳送 Skill Mixer 分析指令至左側對話視窗。");
+      showToast(t("toastMixerSent"));
     } else if (act === "attach") {
       await app.updateModelContext({
         content: [{ type: "text", text: promptText }],
       });
       els.mixerDialog.close("attached");
-      showToast("已附加 Skill Mixer 上下文至左側輸入框。");
+      showToast(t("toastMixerAttached"));
     } else if (act === "copy") {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(promptText);
-      } else {
-        const ta = document.createElement("textarea");
-        ta.value = promptText;
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand("copy");
-        ta.remove();
-      }
-      showToast("已複製 Skill Mixer 分析指令至剪貼簿。");
+      await copyTextToClipboard(promptText);
+      showToast(t("toastMixerCopied"));
     }
   } catch (err) {
     btn.disabled = false;
@@ -1465,17 +1621,17 @@ document.addEventListener("change", async (e) => {
     store.pendingPluginToggle = { checkboxEl: sw, payload };
     const isWsPlug = payload.sourceKind === "workspace-plugin";
     const pluginDisplay = payload.sourceLabel.replace(/^(專案)?外掛:\s*/, "") || payload.pluginDir;
-    const verb = payload.enable ? "啟用" : "停用";
+    const verb = payload.enable ? t("verbEnable") : t("verbDisable");
     const scopeNote = isWsPlug
-      ? `此操作<strong>僅影響目前專案</strong>，不會影響其他專案。`
-      : `此為全域外掛，${verb}後將<strong>同步套用至所有專案</strong>。`;
+      ? t("pluginConfirmScopeWs")
+      : t("pluginConfirmScopeGlobal", { verb });
     els.pluginConfirmBody.innerHTML = `
       <div style="font-size:12.5px;line-height:1.55;">
-        <strong>${escapeHtml(pluginDisplay)}</strong> 屬於整包外掛，${verb}後將一併${verb}此套件內的全部 <strong>${payload.pluginItemCount} 個項目</strong>（包含 Skills / Rules / Agents 與 MCP）。
+        ${t("pluginConfirmBody", { name: escapeHtml(pluginDisplay), verb: escapeHtml(verb), count: payload.pluginItemCount })}
       </div>
       <div style="font-size:11.5px;color:var(--sd-text-muted);">${scopeNote}</div>
     `;
-    els.pluginConfirmOk.textContent = `確認${verb}整包外掛`;
+    els.pluginConfirmOk.textContent = t("pluginConfirmOkVerb", { verb });
     els.pluginConfirmDialog.returnValue = "";
     els.pluginConfirmDialog.showModal();
     return;
@@ -1531,7 +1687,7 @@ els.changesFooter.addEventListener("click", async (e) => {
       if (targetSwitch) {
         await performWorkspaceSwitch(targetSwitch);
       } else {
-        showToast("已暫時保留專案異動，未覆蓋總庫。");
+        showToast(t("toastChangesSkipped"));
       }
     } else if (act === "apply") {
       btn.disabled = true;
@@ -1546,7 +1702,7 @@ els.changesFooter.addEventListener("click", async (e) => {
       els.changesDialog.close("applied");
       await searchCatalog({ resetPage: false, scrollTop: false });
       renderAll();
-      showToast(`已套用 ${decisions.length} 項異動處理。`);
+      showToast(t("toastChangesApplied", { count: decisions.length }));
       if (targetSwitch) {
         await performWorkspaceSwitch(targetSwitch);
       }
@@ -1596,28 +1752,19 @@ els.auditFooter.addEventListener("click", async (e) => {
         content: [{ type: "text", text: promptText }],
       });
       if (res?.isError) {
-        throw new Error("宿主拒絕傳送訊息，請改用「複製優化指令」貼入對話框。");
+        throw new Error(t("toastAuditSendRejected"));
       }
       els.auditDialog.close("sent");
-      showToast("已傳送專案優化指令至左側對話視窗。");
+      showToast(t("toastAuditSent"));
     } else if (act === "attach") {
       await app.updateModelContext({
         content: [{ type: "text", text: promptText }],
       });
       els.auditDialog.close("attached");
-      showToast("已附加為左側輸入框上下文，輸入補充說明即可送出。");
+      showToast(t("toastAuditAttached"));
     } else if (act === "copy") {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(promptText);
-      } else {
-        const ta = document.createElement("textarea");
-        ta.value = promptText;
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand("copy");
-        ta.remove();
-      }
-      showToast("已複製專案優化指令至剪貼簿。");
+      await copyTextToClipboard(promptText);
+      showToast(t("toastAuditCopied"));
     }
   } catch (err) {
     btn.disabled = false;
@@ -1663,20 +1810,22 @@ function renderTagPresetGrid() {
       ...(store.catalog?.defaultTags || ["前端", "後端", "WordPress", "SEO", "區塊鏈", "逆向", "資安", "資料庫", "行動端", "雲端/DevOps", "AI/Agent", "測試/QA", "3D/設計/影音", "文件/辦公", "開發流程"]),
       ...Array.from(store.editingTagSet),
     ])
-  ).filter((t) => t !== "其他");
+  ).filter((tg) => tg !== "其他");
   els.tagPresetGrid.innerHTML = presets
-    .map((t) => {
-      const sel = store.editingTagSet.has(t) ? "selected" : "";
-      return `<button type="button" class="tag-toggle ${sel}" data-tag-toggle="${escapeHtml(t)}">#${escapeHtml(t)}</button>`;
+    .map((tg) => {
+      const sel = store.editingTagSet.has(tg) ? "selected" : "";
+      return `<button type="button" class="tag-toggle ${sel}" data-tag-toggle="${escapeHtml(tg)}">#${escapeHtml(tTag(tg))}</button>`;
     })
     .join("");
 }
 
 function openTagDialog(skillName, currentTags, autoTags) {
   store.editingTagSkill = skillName;
-  store.editingTagSet = new Set((currentTags || []).filter((t) => t && t !== "其他"));
-  els.tagDialogTitle.textContent = `編輯標籤：${skillName}`;
-  els.tagDialogSubtitle.textContent = `系統自動判斷標籤：${(autoTags || []).map((t) => `#${t}`).join(" ")}`;
+  store.editingTagSet = new Set((currentTags || []).filter((tg) => tg && tg !== "其他"));
+  els.tagDialogTitle.textContent = t("tagDialogTitleWithSkill", { name: skillName });
+  els.tagDialogSubtitle.textContent = t("tagDialogAutoSubtitle", {
+    tags: (autoTags || []).map((tg) => `#${tTag(tg)}`).join(" "),
+  });
   els.tagCustomInput.value = "";
   renderTagPresetGrid();
   els.tagDialog.returnValue = "";
@@ -1720,7 +1869,7 @@ els.tagSaveBtn.addEventListener("click", async () => {
     els.tagDialog.close("saved");
     await searchCatalog({ resetPage: false, scrollTop: false });
     renderAll();
-    showToast(`已更新 ${store.editingTagSkill} 的標籤。`);
+    showToast(t("toastTagsSaved", { name: store.editingTagSkill }));
   } catch (err) {
     showToast(err.message, true);
   }
@@ -1737,7 +1886,7 @@ els.tagResetBtn.addEventListener("click", async () => {
     els.tagDialog.close("reset");
     await searchCatalog({ resetPage: false, scrollTop: false });
     renderAll();
-    showToast(`已恢復 ${store.editingTagSkill} 的自動標籤。`);
+    showToast(t("toastTagsReset", { name: store.editingTagSkill }));
   } catch (err) {
     showToast(err.message, true);
   }
@@ -1787,7 +1936,7 @@ document.addEventListener("click", async (e) => {
       store.state = res.state;
       await searchCatalog({ resetPage: false, scrollTop: false });
       renderAll();
-      showToast(`已複製 ${btn.dataset.skill} 至專案 .agents/skills/`);
+      showToast(t("toastSkillEnabled", { name: btn.dataset.skill }));
     } else if (action === "mount-plugin") {
       btn.disabled = true;
       const res = await callTool("dock_mount_workspace_plugin", {
@@ -1796,7 +1945,7 @@ document.addEventListener("click", async (e) => {
       });
       store.state = res.state;
       renderAll();
-      showToast(`已僅於本專案掛載外掛：${btn.dataset.plugin}（不影響其他專案）`);
+      showToast(t("toastPluginMounted", { name: btn.dataset.plugin }));
     } else if (action === "unmount-plugin") {
       btn.disabled = true;
       const res = await callTool("dock_unmount_workspace_plugin", {
@@ -1805,7 +1954,7 @@ document.addEventListener("click", async (e) => {
       });
       store.state = res.state;
       renderAll();
-      showToast(`已從本專案卸載外掛：${btn.dataset.plugin}`);
+      showToast(t("toastPluginUnmounted", { name: btn.dataset.plugin }));
     } else if (action === "diff-skill") {
       const res = await callTool("dock_diff_skill", {
         workspace: store.state.workspace,
@@ -1844,8 +1993,8 @@ els.diffFooter.addEventListener("click", async (e) => {
       renderAll();
       showToast(
         act === "sync_and_remove"
-          ? `已將 ${skillName} 覆蓋總庫並移除專案副本`
-          : `已將 ${skillName} 覆蓋回總庫`
+          ? t("toastSkillSyncedRemoved", { name: skillName })
+          : t("toastSkillSynced", { name: skillName })
       );
     } else if (act === "delete_only") {
       const res = await callTool("dock_disable_skill", {
@@ -1857,7 +2006,7 @@ els.diffFooter.addEventListener("click", async (e) => {
       els.diffDialog.close(act);
       await searchCatalog({ resetPage: false, scrollTop: false });
       renderAll();
-      showToast(`已刪除專案中的 ${skillName}（未改動總庫）`);
+      showToast(t("toastSkillDeleted", { name: skillName }));
     }
   } catch (err) {
     showToast(err.message, true);
@@ -1922,10 +2071,72 @@ els.themeSwitch?.addEventListener("change", async () => {
   }
 });
 
+// More menu ("・・・") popover, 5-language picker, and Buy the Author a Coffee modal
+els.moreMenuBtn?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  const isOpen = els.moreMenuBtn.getAttribute("aria-expanded") === "true";
+  setMoreMenuOpen(!isOpen);
+});
+
+els.localeMenuList?.addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-locale-pick]");
+  if (!btn) return;
+  const nextLocale = btn.dataset.localePick;
+  if (nextLocale && nextLocale !== store.locale) {
+    await applyLocale(nextLocale, { persist: true });
+  }
+});
+
+els.menuSupportBtn?.addEventListener("click", () => {
+  setMoreMenuOpen(false);
+  renderSponsorList();
+  els.sponsorDialog.returnValue = "";
+  els.sponsorDialog.showModal();
+});
+
+els.sponsorList?.addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-sponsor-copy]");
+  if (!btn) return;
+  const ch = SPONSOR_CHANNELS.find((c) => c.id === btn.dataset.sponsorCopy);
+  if (!ch) return;
+  try {
+    await copyTextToClipboard(ch.value);
+    btn.classList.add("is-copied");
+    btn.textContent = t("sponsorCopied");
+    showToast(t("sponsorCopiedToast", { name: `${ch.name} (${ch.network})` }));
+    clearTimeout(btn._copyResetTimer);
+    btn._copyResetTimer = setTimeout(() => {
+      btn.classList.remove("is-copied");
+      btn.textContent = t("sponsorCopy");
+    }, 1800);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+});
+
+els.sponsorDialog?.addEventListener("close", () => {
+  els.sponsorDialog.returnValue = "";
+});
+
+document.addEventListener("click", (e) => {
+  if (!els.moreMenuPopover || els.moreMenuPopover.hidden) return;
+  if (e.target.closest(".more-menu-wrap")) return;
+  setMoreMenuOpen(false);
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && els.moreMenuPopover && !els.moreMenuPopover.hidden) {
+    setMoreMenuOpen(false);
+    els.moreMenuBtn?.focus();
+  }
+});
+
 if (typeof window !== "undefined") {
   window.addEventListener("storage", (e) => {
     if (e.key === "color-scheme") {
       applyThemeToDocument(e.newValue === "dark" || e.newValue === "light" ? e.newValue : "auto");
+    } else if (e.key === "sd-locale" && e.newValue) {
+      applyLocale(e.newValue, { persist: false });
     }
   });
   window.matchMedia?.("(prefers-color-scheme: dark)").addEventListener?.("change", () => {
@@ -1938,7 +2149,7 @@ if (typeof window !== "undefined") {
 
 // Register MCP App handlers BEFORE app.connect()
 app.ontoolinput = () => {
-  els.activeSummary.textContent = "載入中…";
+  els.activeSummary.textContent = t("loadingText");
 };
 
 app.ontoolresult = (result) => {
@@ -1947,6 +2158,13 @@ app.ontoolresult = (result) => {
     store.state = sc.state;
     if (sc.state.themePreference) {
       applyThemeToDocument(sc.state.themePreference);
+    }
+    if (sc.state.locale) {
+      store.locale = normalizeLocale(sc.state.locale);
+      applyStaticI18n();
+      try {
+        localStorage.setItem("sd-locale", store.locale);
+      } catch {}
     }
     if (sc.catalog) {
       store.catalog = sc.catalog;
@@ -1978,6 +2196,7 @@ app.onteardown = async () => {
 async function boot() {
   try {
     applyThemeToDocument(store.themePreference);
+    applyStaticI18n();
     await app.connect();
     const ctx = app.getHostContext();
     if (ctx?.theme === "dark" || ctx?.theme === "light") {
@@ -1992,9 +2211,12 @@ async function boot() {
       if (store.state?.themePreference) {
         applyThemeToDocument(store.state.themePreference);
       }
+      if (store.state?.locale) {
+        await applyLocale(store.state.locale, { persist: false });
+      }
     }
   } catch (err) {
-    showToast(`MCP App 初始化失敗：${err.message}`, true);
+    showToast(t("toastBootFailed", { message: err.message }), true);
   }
 }
 

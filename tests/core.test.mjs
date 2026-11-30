@@ -818,3 +818,41 @@ test("Theme preference persists light/dark/auto overrides across manager reloads
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+test("Locale preference defaults to English, persists across reloads for all 5 languages, and rejects invalid values", () => {
+  const { base, libDir, wsDir, dataDir } = makeTempEnv();
+  try {
+    const mgr1 = new SkillDockManager({
+      dataDir,
+      initialWorkspace: wsDir,
+      geminiRoot: path.join(base, "empty-gemini"),
+      pluginLibraryDir: path.join(base, "empty-plugs"),
+      libraryRulesDir: path.join(base, "lib-rules"),
+      libraryAgentsDir: path.join(base, "lib-agents"),
+    });
+    mgr1.settings.libraries = [{ id: "lib1", name: "Lib 1", path: libDir, enabled: true }];
+    mgr1._saveSettings();
+
+    assert.equal(mgr1.getFullState({ workspace: wsDir }).locale, "en");
+
+    for (const loc of ["zh-TW", "zh-CN", "ja", "ko", "en"]) {
+      const res = mgr1.setLocale(loc);
+      assert.equal(res.locale, loc);
+      assert.equal(mgr1.getFullState({ workspace: wsDir }).locale, loc);
+    }
+
+    mgr1.setLocale("ja");
+    const mgr2 = new SkillDockManager({
+      dataDir,
+      initialWorkspace: wsDir,
+      geminiRoot: path.join(base, "empty-gemini"),
+      pluginLibraryDir: path.join(base, "empty-plugs"),
+      libraryRulesDir: path.join(base, "lib-rules"),
+      libraryAgentsDir: path.join(base, "lib-agents"),
+    });
+    assert.equal(mgr2.getFullState({ workspace: wsDir }).locale, "ja");
+    assert.throws(() => mgr2.setLocale("fr-FR"));
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});

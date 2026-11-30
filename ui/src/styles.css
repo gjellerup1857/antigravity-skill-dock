@@ -122,9 +122,11 @@ html, body {
   overflow: hidden;
 }
 
-/* Header (minimal top bar with brand only) */
+/* Header (minimal top bar with brand + more menu) */
 .topbar {
   flex: 0 0 auto;
+  position: relative;
+  z-index: 25;
   display: flex;
   flex-direction: column;
   padding: 9px 12px 6px;
@@ -1508,4 +1510,282 @@ dialog::backdrop {
   font-size: 11px;
   color: var(--sd-text-subtle);
   word-break: break-all;
+}
+
+/* Header More Menu ("・・・" button & popover) */
+.more-menu-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.icon-menu-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 26px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--sd-text-muted);
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.icon-menu-btn:hover {
+  background: var(--sd-surface);
+  border-color: var(--sd-border);
+  color: var(--sd-text);
+}
+
+.icon-menu-btn[aria-expanded="true"] {
+  background: var(--sd-surface);
+  border-color: var(--sd-accent);
+  color: var(--sd-accent);
+}
+
+.icon-menu-btn:focus-visible {
+  outline: 2px solid var(--sd-accent);
+  outline-offset: 2px;
+}
+
+.more-menu-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 232px;
+  padding: 8px;
+  border-radius: 12px;
+  background: var(--sd-surface);
+  border: 1px solid var(--sd-border-strong);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  z-index: 60;
+}
+
+.menu-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px;
+}
+
+.menu-row-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sd-text);
+}
+
+.menu-divider {
+  height: 1px;
+  background: var(--sd-border);
+  margin: 2px 2px;
+}
+
+.menu-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.menu-section-title {
+  padding: 2px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--sd-text-subtle);
+  letter-spacing: 0.02em;
+}
+
+.locale-menu-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.locale-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--sd-text);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.locale-menu-item:hover {
+  background: var(--sd-surface-alt);
+}
+
+.locale-menu-item.active {
+  background: var(--sd-accent-soft);
+  color: var(--sd-accent);
+  font-weight: 700;
+  border-color: color-mix(in srgb, var(--sd-accent) 28%, transparent);
+}
+
+.locale-check {
+  width: 14px;
+  height: 14px;
+  opacity: 0;
+  flex: 0 0 auto;
+}
+
+.locale-menu-item.active .locale-check {
+  opacity: 1;
+}
+
+.menu-action-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 9px;
+  border: 1px solid color-mix(in srgb, var(--sd-warning) 30%, var(--sd-border));
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--sd-warning-bg) 55%, var(--sd-surface-alt));
+  color: var(--sd-text);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.menu-action-btn:hover {
+  background: var(--sd-warning-bg);
+  border-color: var(--sd-warning);
+}
+
+.menu-coffee-icon {
+  color: var(--sd-warning);
+  flex: 0 0 auto;
+}
+
+/* Buy the Author a Coffee — Sponsor Modal */
+.sponsor-dialog {
+  width: min(92vw, 480px);
+}
+
+.sponsor-header-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.sponsor-subtitle {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--sd-text-muted);
+  line-height: 1.5;
+}
+
+.sponsor-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sponsor-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--sd-border);
+  background: var(--sd-surface-alt);
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.sponsor-card:hover {
+  border-color: var(--sd-border-strong);
+}
+
+.sponsor-badge {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+}
+
+.sponsor-paypal { background: #0070ba; }
+.sponsor-usdt { background: #26a17b; }
+.sponsor-bnb { background: #d4a017; color: #1f1600; }
+.sponsor-btc { background: #f7931a; }
+.sponsor-eth { background: #627eea; }
+
+.sponsor-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sponsor-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sponsor-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--sd-text);
+}
+
+.sponsor-network {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--sd-surface);
+  border: 1px solid var(--sd-border);
+  color: var(--sd-text-muted);
+}
+
+.sponsor-value {
+  font-family: var(--sd-mono);
+  font-size: 11.5px;
+  color: var(--sd-text-muted);
+  word-break: break-all;
+  user-select: all;
+}
+
+.sponsor-copy-btn {
+  flex: 0 0 auto;
+  min-width: 58px;
+}
+
+.sponsor-copy-btn.is-copied {
+  border-color: var(--sd-success);
+  color: var(--sd-success);
+  background: var(--sd-success-bg);
+}
+
+.sponsor-hint {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  color: var(--sd-text-subtle);
+  line-height: 1.45;
 }

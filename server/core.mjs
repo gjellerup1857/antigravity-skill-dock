@@ -24,6 +24,7 @@ import { auditWorkspaceCustomizations } from "./auditor.mjs";
 import { analyzeLibrarySkillsForMixer } from "./mixer.mjs";
 
 export const META_FILENAME = ".skill-dock-meta.json";
+export const SUPPORTED_LOCALES = ["en", "zh-TW", "zh-CN", "ja", "ko"];
 const DISABLED_DIRNAME = ".skill-dock-disabled";
 const DISABLED_MANIFEST = "manifest.json";
 const IGNORED_NAMES = new Set([META_FILENAME, ".DS_Store", "Thumbs.db", ".git", "node_modules"]);
@@ -385,7 +386,7 @@ export function getDefaultSettings() {
   const candidates = [
     {
       id: "agents-master",
-      name: "Skill Dock 總庫 (~/.skill-dock/library)",
+      name: "Skill Dock Library (~/.skill-dock/library)",
       path: primaryLib,
       enabled: true,
     },
@@ -413,6 +414,7 @@ export function getDefaultSettings() {
     recentlyDisabledPlugins: [],
     dismissedChangeFingerprints: {},
     themePreference: "auto",
+    locale: "en",
   };
 }
 
@@ -711,6 +713,17 @@ export class SkillDockManager {
     this.settings.themePreference = val;
     this._saveSettings();
     return { ok: true, themePreference: val };
+  }
+
+  setLocale(locale) {
+    const raw = String(locale || "en").trim();
+    const matched = SUPPORTED_LOCALES.find((l) => l.toLowerCase() === raw.toLowerCase());
+    if (!matched) {
+      throw new Error(`Invalid locale: ${locale}`);
+    }
+    this.settings.locale = matched;
+    this._saveSettings();
+    return { ok: true, locale: matched };
   }
 
   getLibraries() {
@@ -3245,6 +3258,7 @@ export class SkillDockManager {
       globalAgents: globalEff.globalAgents,
       libraries: this.getLibraries(),
       themePreference: this.settings.themePreference || "auto",
+      locale: SUPPORTED_LOCALES.includes(this.settings.locale) ? this.settings.locale : "en",
       pendingChangesSummary: {
         count: pendingChanges.count,
         fingerprint: pendingChanges.fingerprint,
