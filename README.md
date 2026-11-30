@@ -110,6 +110,23 @@ npm test
 
 ---
 
+## Support
+
+如果 Skill Dock 有幫你節省時間，歡迎請作者喝一杯咖啡支持持續維護與開源更新！  
+If Skill Dock saves you time, consider buying the author a coffee:
+
+| Channel | Network / Type | Address / Account |
+| --- | --- | --- |
+| **PayPal** | Email | `rebeccajessica1989@gmail.com` |
+| **USDT** | TRC20 | `TGmHUpqyizzhMwMpudJQct7hY89KA9uYqg` |
+| **BNB** | BEP20 / BSC | `0x2e527bcd84549e3e1eecbfe612273f8fb1a2ef84` |
+| **BTC** | Bitcoin | `1DXG7P7SEvHzK38Aa8E3mhjkkq7tDpPNyg` |
+| **ETH** | ERC20 | `0x2e527bcd84549e3e1eecbfe612273f8fb1a2ef84` |
+
+> 轉帳加密貨幣前請再次確認網路類型。Please double-check the transfer network before sending crypto.
+
+---
+
 ## 作者與授權 Author & License
 
 - **Author**: [gjellerup1857](https://github.com/gjellerup1857)
