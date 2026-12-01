@@ -131,15 +131,71 @@ export const MCP_MANAGED_PREFIX = "sd-mcp-";
 const SENSITIVE_ARG_FLAG_RE = /^(-{1,2}(api[-_]?key|token|secret|password|passwd|pwd|auth|bearer|header|cookie|key|cred|client[-_]?secret)|-H|-k|-p)$/i;
 const SENSITIVE_VALUE_RE = /(api[-_]?key|token|secret|password|passwd|bearer|authorization|cookie|cred|sk-[a-z0-9]|ghp_|gho_|ghu_|github_pat_|xox[baprs]-|AIza[0-9A-Za-z_-]{10})/i;
 
-export function toManagedMcpPluginDir(serverName) {
+export function toManagedMcpPluginDir(serverName, sourcePluginDir = "") {
   const safe = assertSafeSkillName(serverName);
-  const slug = safe
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, "-")
-    .replace(/-{2,}/g, "-")
-    .replace(/^-+|-+$/g, "");
-  const dir = `${MCP_MANAGED_PREFIX}${slug || "server"}`;
+  const toSlug = (s) =>
+    String(s || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, "-")
+      .replace(/-{2,}/g, "-")
+      .replace(/^-+|-+$/g, "");
+  const serverSlug = toSlug(safe) || "server";
+  const pluginSlug = sourcePluginDir ? toSlug(assertSafeSkillName(sourcePluginDir)) : "";
+  const combined =
+    pluginSlug && serverSlug !== pluginSlug && !serverSlug.includes(pluginSlug)
+      ? `${pluginSlug}-${serverSlug}`
+      : serverSlug;
+  const dir = `${MCP_MANAGED_PREFIX}${combined}`;
   return assertSafeSkillName(dir);
+}
+
+/**
+ * Resolve plugin-relative placeholders (${PLUGIN_ROOT}, ${CLAUDE_PLUGIN_ROOT}, ${AGY_PLUGIN_ROOT})
+ * and relative file paths (e.g. "mcp/dist/index.js") against the original plugin directory so a
+ * standalone project-scoped sd-mcp-* wrapper can still launch scripts living inside the source plugin.
+ */
+export function resolvePluginRelativeMcpConfig(cfg, origPluginDir) {
+  const copy = JSON.parse(JSON.stringify(cfg || {}));
+  if (!origPluginDir) return copy;
+  const root = path.resolve(origPluginDir);
+  const replaceVars = (val) =>
+    typeof val === "string"
+      ? val.replace(/\$\{(?:PLUGIN_ROOT|CLAUDE_PLUGIN_ROOT|AGY_PLUGIN_ROOT)\}/g, root)
+      : val;
+
+  if (typeof copy.command === "string") {
+    let cmd = replaceVars(copy.command);
+    if (!path.isAbsolute(cmd) && (cmd.includes("/") || cmd.includes("\\"))) {
+      const cand = path.join(root, cmd);
+      if (fs.existsSync(cand)) cmd = cand;
+    }
+    copy.command = cmd;
+  }
+  if (typeof copy.cwd === "string") {
+    let cwd = replaceVars(copy.cwd);
+    if (!path.isAbsolute(cwd)) {
+      const cand = path.join(root, cwd);
+      if (fs.existsSync(cand)) cwd = cand;
+    }
+    copy.cwd = cwd;
+  }
+  if (Array.isArray(copy.args)) {
+    copy.args = copy.args.map((raw) => {
+      if (typeof raw !== "string") return raw;
+      let a = replaceVars(raw);
+      if (!a.startsWith("-") && !a.includes("://") && !path.isAbsolute(a) && (a.includes("/") || a.includes("\\"))) {
+        const cand = path.join(root, a);
+        if (fs.existsSync(cand)) a = cand;
+      }
+      return a;
+    });
+  }
+  if (copy.env && typeof copy.env === "object" && !Array.isArray(copy.env)) {
+    for (const [k, v] of Object.entries(copy.env)) {
+      if (typeof v === "string") copy.env[k] = replaceVars(v);
+    }
+  }
+  return copy;
 }
 
 function sanitizeHttpEndpoint(rawUrl) {
@@ -3650,48 +3706,288 @@ export class SkillDockManager {
   }
 
   /**
-   * Scan the user's MCP library (~/.skill-dock/mcp-library/mcp_library.json) and return strictly sanitized summaries.
+   * Scan all local MCP catalog sources and return strictly sanitized summaries:
+   *  1. Skill Dock MCP Library (~/.skill-dock/mcp-library/mcp_library.json)
+   *  2. Global standalone MCPs (~/.gemini/config/mcp_config.json + disabled stash)
+   *  3. All installed native global plugins' MCPs (~/.gemini/config/plugins/*, including disabled plugins!)
    */
   scanMcpLibrary(wsPlugins = null) {
-    const doc = this._readJsonObject(this.mcpLibraryPath, { mcpServers: {} });
-    const serversObj =
-      doc?.mcpServers && typeof doc.mcpServers === "object" && !Array.isArray(doc.mcpServers)
-        ? doc.mcpServers
-        : {};
     const plugins = Array.isArray(wsPlugins) ? wsPlugins : this.scanWorkspacePlugins(this.activeWorkspace);
     const out = [];
-    for (const [srvName, srvCfg] of Object.entries(serversObj).sort(([a], [b]) => a.localeCompare(b))) {
-      let managedDir = "";
-      try {
-        managedDir = toManagedMcpPluginDir(srvName);
-      } catch {
-        continue;
-      }
+    const GENERIC_MCP_NAMES = /^(mcp|server|default|index)$/i;
+
+    const findWorkspaceMount = (srvName, managedDir, sourcePluginDir = "") => {
       const managedMatch = plugins.find(
         (p) => p.dirName === managedDir && (p.mcpServers || []).includes(srvName)
       );
-      const anyMatch =
-        managedMatch ||
-        plugins.find((p) => (p.mcpServers || []).includes(srvName)) ||
-        null;
+      if (managedMatch) return { match: managedMatch, isManaged: true };
+
+      const isGeneric = GENERIC_MCP_NAMES.test(srvName);
+      const otherMatch =
+        plugins.find((p) => {
+          if (!(p.mcpServers || []).includes(srvName)) return false;
+          if (!isGeneric) return true;
+          // For generic names like "mcp" (e.g. wordpress), require plugin dir name hint to avoid cross-plugin collision
+          return sourcePluginDir ? p.dirName.toLowerCase().includes(sourcePluginDir.toLowerCase()) : false;
+        }) || null;
+      return { match: otherMatch, isManaged: false };
+    };
+
+    const pushCatalogEntry = ({
+      srvName,
+      srvCfg,
+      sourceType,
+      sourceLabel,
+      sourcePluginDir = "",
+      sourcePluginName = "",
+      globalEnabled = null,
+      configPath = "",
+      schemaDirCandidates = [],
+    }) => {
+      let managedDir = "";
+      try {
+        managedDir = toManagedMcpPluginDir(srvName, sourcePluginDir);
+      } catch {
+        return;
+      }
+      const { match, isManaged } = findWorkspaceMount(srvName, managedDir, sourcePluginDir);
       const summary = summarizeMcpServerConfig(srvName, srvCfg, {
         schemaDirCandidates: [
+          ...schemaDirCandidates,
           path.join(this.mcpSchemaRoot, `${managedDir}_${srvName}`),
           path.join(this.mcpSchemaRoot, srvName),
         ],
       });
+      const displayName =
+        sourceType === "global-plugin" && GENERIC_MCP_NAMES.test(srvName) && sourcePluginName
+          ? `${sourcePluginName} (${srvName})`
+          : summary.name;
       out.push({
         ...summary,
+        displayName,
         serverName: srvName,
+        catalogId: `${sourceType}:${sourcePluginDir ? `${sourcePluginDir}:` : ""}${srvName}`,
+        sourceType,
+        sourceLabel,
+        sourcePluginDir,
+        sourcePluginName,
+        globalEnabled,
         managedPluginDir: managedDir,
+        configPath,
         libraryPath: this.mcpLibraryPath,
-        isMountedInWorkspace: Boolean(anyMatch),
-        isEnabledInWorkspace: Boolean(anyMatch && anyMatch.enabled !== false),
-        mountedPluginDir: anyMatch ? anyMatch.dirName : "",
-        isManagedMount: Boolean(managedMatch),
+        canDeleteFromLibrary: sourceType === "library",
+        canMoveToLibrary: sourceType === "global-mcp",
+        isMountedInWorkspace: Boolean(match),
+        isEnabledInWorkspace: Boolean(match && match.enabled !== false),
+        mountedPluginDir: match ? match.dirName : "",
+        isManagedMount: isManaged,
+      });
+    };
+
+    // 1. Skill Dock MCP Library (~/.skill-dock/mcp-library/mcp_library.json)
+    const libDoc = this._readJsonObject(this.mcpLibraryPath, { mcpServers: {} });
+    const libServers =
+      libDoc?.mcpServers && typeof libDoc.mcpServers === "object" && !Array.isArray(libDoc.mcpServers)
+        ? libDoc.mcpServers
+        : {};
+    for (const [srvName, srvCfg] of Object.entries(libServers).sort(([a], [b]) => a.localeCompare(b))) {
+      pushCatalogEntry({
+        srvName,
+        srvCfg,
+        sourceType: "library",
+        sourceLabel: "MCP 總庫",
+        configPath: this.mcpLibraryPath,
       });
     }
+
+    // 2. Native global standalone MCPs (~/.gemini/config/mcp_config.json + disabled stash)
+    const cfgDir = path.join(this.geminiRoot, "config");
+    const globalMcpPath = path.join(cfgDir, "mcp_config.json");
+    const seenGlobalStandalone = new Set();
+    if (fs.existsSync(globalMcpPath)) {
+      const gDoc = this._readJsonObject(globalMcpPath, { mcpServers: {} });
+      const gServers =
+        gDoc?.mcpServers && typeof gDoc.mcpServers === "object" && !Array.isArray(gDoc.mcpServers)
+          ? gDoc.mcpServers
+          : {};
+      for (const [srvName, srvCfg] of Object.entries(gServers).sort(([a], [b]) => a.localeCompare(b))) {
+        seenGlobalStandalone.add(srvName);
+        pushCatalogEntry({
+          srvName,
+          srvCfg,
+          sourceType: "global-mcp",
+          sourceLabel: "全域 mcp_config",
+          globalEnabled: true,
+          configPath: globalMcpPath,
+        });
+      }
+    }
+    if (fs.existsSync(this.disabledGlobalMcpPath)) {
+      const dDoc = this._readJsonObject(this.disabledGlobalMcpPath, { mcpServers: {} });
+      const dServers =
+        dDoc?.mcpServers && typeof dDoc.mcpServers === "object" && !Array.isArray(dDoc.mcpServers)
+          ? dDoc.mcpServers
+          : {};
+      for (const [srvName, srvCfg] of Object.entries(dServers).sort(([a], [b]) => a.localeCompare(b))) {
+        if (seenGlobalStandalone.has(srvName)) continue;
+        pushCatalogEntry({
+          srvName,
+          srvCfg,
+          sourceType: "global-mcp",
+          sourceLabel: "全域 mcp_config",
+          globalEnabled: false,
+          configPath: this.disabledGlobalMcpPath,
+        });
+      }
+    }
+
+    // 3. All installed native global plugins' MCPs (~/.gemini/config/plugins/*, including disabled plugins!)
+    let plugOverrides = {};
+    const cfgJsonPath = path.join(cfgDir, "config.json");
+    if (fs.existsSync(cfgJsonPath)) {
+      const cfgJson = this._readJsonObject(cfgJsonPath, {});
+      if (cfgJson?.plugins && typeof cfgJson.plugins === "object") plugOverrides = cfgJson.plugins;
+    }
+    const pluginsDir = path.join(cfgDir, "plugins");
+    if (fs.existsSync(pluginsDir)) {
+      try {
+        const ents = fs
+          .readdirSync(pluginsDir, { withFileTypes: true })
+          .filter((e) => e.isDirectory() && !e.name.startsWith(".") && e.name !== "skill-dock")
+          .sort((a, b) => a.name.localeCompare(b.name));
+        for (const ent of ents) {
+          const pDir = path.join(pluginsDir, ent.name);
+          const pjPath = path.join(pDir, "plugin.json");
+          if (!fs.existsSync(pjPath)) continue;
+          const pMeta = this._readJsonObject(pjPath, {});
+          const pLabel = String(pMeta.displayName || pMeta.name || ent.name);
+          const ov = plugOverrides[ent.name] || plugOverrides[pMeta.name];
+          const isEnabled =
+            ov && typeof ov === "object" && typeof ov.enabled === "boolean"
+              ? ov.enabled
+              : !Boolean(pMeta.disabled);
+
+          let mcpPath = "";
+          let mcpServersObj = null;
+          for (const mf of ["mcp_config.json", ".mcp.json", "mcp.json"]) {
+            const mp = path.join(pDir, mf);
+            if (!fs.existsSync(mp)) continue;
+            const parsed = this._readJsonObject(mp, null);
+            if (parsed?.mcpServers && typeof parsed.mcpServers === "object" && Object.keys(parsed.mcpServers).length) {
+              mcpPath = mp;
+              mcpServersObj = parsed.mcpServers;
+              break;
+            }
+          }
+          if (!mcpServersObj) continue;
+
+          for (const [srvName, srvCfg] of Object.entries(mcpServersObj).sort(([a], [b]) => a.localeCompare(b))) {
+            pushCatalogEntry({
+              srvName,
+              srvCfg,
+              sourceType: "global-plugin",
+              sourceLabel: `外掛: ${pLabel}`,
+              sourcePluginDir: ent.name,
+              sourcePluginName: pLabel,
+              globalEnabled: isEnabled,
+              configPath: mcpPath,
+              schemaDirCandidates: [
+                path.join(this.mcpSchemaRoot, `${ent.name}_${srvName}`),
+                path.join(this.mcpSchemaRoot, ent.name),
+              ],
+            });
+          }
+        }
+      } catch {
+        // ignore unreadable plugins directory
+      }
+    }
+
+    const srcOrder = { library: 0, "global-mcp": 1, "global-plugin": 2 };
+    out.sort(
+      (a, b) =>
+        (srcOrder[a.sourceType] ?? 9) - (srcOrder[b.sourceType] ?? 9) ||
+        a.displayName.localeCompare(b.displayName)
+    );
     return out;
+  }
+
+  _resolveMcpSourceConfig({ serverName, sourceType = "", sourcePluginDir = "" }) {
+    const safeName = assertSafeSkillName(serverName);
+    const cfgDir = path.join(this.geminiRoot, "config");
+
+    const fromLibrary = () => {
+      const doc = this._readJsonObject(this.mcpLibraryPath, { mcpServers: {} });
+      const raw = doc?.mcpServers?.[safeName];
+      if (raw && typeof raw === "object") {
+        return { rawCfg: raw, resolvedSourceType: "library", origPluginDir: "", sourcePluginDir: "", sourceLabel: "MCP 總庫" };
+      }
+      return null;
+    };
+
+    const fromGlobalMcp = () => {
+      const globalMcpPath = path.join(cfgDir, "mcp_config.json");
+      const gDoc = this._readJsonObject(globalMcpPath, { mcpServers: {} });
+      if (gDoc?.mcpServers && Object.prototype.hasOwnProperty.call(gDoc.mcpServers, safeName)) {
+        return {
+          rawCfg: gDoc.mcpServers[safeName],
+          resolvedSourceType: "global-mcp",
+          origPluginDir: "",
+          sourcePluginDir: "",
+          sourceLabel: "全域 mcp_config",
+        };
+      }
+      const dDoc = this._readJsonObject(this.disabledGlobalMcpPath, { mcpServers: {} });
+      if (dDoc?.mcpServers && Object.prototype.hasOwnProperty.call(dDoc.mcpServers, safeName)) {
+        return {
+          rawCfg: dDoc.mcpServers[safeName],
+          resolvedSourceType: "global-mcp",
+          origPluginDir: "",
+          sourcePluginDir: "",
+          sourceLabel: "全域 mcp_config",
+        };
+      }
+      return null;
+    };
+
+    const fromGlobalPlugin = (targetPlugDir = "") => {
+      const pluginsRoot = path.join(cfgDir, "plugins");
+      if (!fs.existsSync(pluginsRoot)) return null;
+      const candidates = targetPlugDir
+        ? [assertSafeSkillName(targetPlugDir)]
+        : fs
+            .readdirSync(pluginsRoot, { withFileTypes: true })
+            .filter((e) => e.isDirectory() && !e.name.startsWith(".") && e.name !== "skill-dock")
+            .map((e) => e.name)
+            .sort();
+      for (const pName of candidates) {
+        if (pName === "skill-dock") continue;
+        const pDir = path.join(pluginsRoot, pName);
+        if (!fs.existsSync(pDir)) continue;
+        assertPathInside(pDir, pluginsRoot);
+        for (const mf of ["mcp_config.json", ".mcp.json", "mcp.json"]) {
+          const mp = path.join(pDir, mf);
+          if (!fs.existsSync(mp)) continue;
+          const parsed = this._readJsonObject(mp, null);
+          if (parsed?.mcpServers && Object.prototype.hasOwnProperty.call(parsed.mcpServers, safeName)) {
+            const pMeta = this._readJsonObject(path.join(pDir, "plugin.json"), {});
+            return {
+              rawCfg: parsed.mcpServers[safeName],
+              resolvedSourceType: "global-plugin",
+              origPluginDir: pDir,
+              sourcePluginDir: pName,
+              sourceLabel: String(pMeta.displayName || pMeta.name || pName),
+            };
+          }
+        }
+      }
+      return null;
+    };
+
+    if (sourceType === "library") return fromLibrary();
+    if (sourceType === "global-mcp") return fromGlobalMcp();
+    if (sourceType === "global-plugin") return fromGlobalPlugin(sourcePluginDir);
+    return fromLibrary() || fromGlobalMcp() || fromGlobalPlugin(sourcePluginDir);
   }
 
   /**
@@ -3739,19 +4035,22 @@ export class SkillDockManager {
   }
 
   /**
-   * Mount a single MCP server from the MCP library strictly into <workspace>/.agents/plugins/sd-mcp-<slug>/
-   * using an Antigravity-compliant plugin wrapper (plugin.json + mcp_config.json).
+   * Mount a single MCP server (from MCP library, global standalone mcp_config, or any installed native global plugin)
+   * strictly into <workspace>/.agents/plugins/sd-mcp-<slug>/ using an Antigravity-compliant plugin wrapper.
    */
-  mountMcpInWorkspace({ workspace = this.activeWorkspace, serverName }) {
+  mountMcpInWorkspace({ workspace = this.activeWorkspace, serverName, sourceType = "", sourcePluginDir = "" }) {
     const ws = expandUserPath(workspace);
     const safeName = assertSafeSkillName(serverName);
-    const doc = this._readJsonObject(this.mcpLibraryPath, { mcpServers: {} });
-    const rawCfg = doc?.mcpServers?.[safeName];
-    if (!rawCfg || typeof rawCfg !== "object") {
-      throw new Error(`MCP 總庫中找不到伺服器：${safeName}`);
+    const resolved = this._resolveMcpSourceConfig({
+      serverName: safeName,
+      sourceType,
+      sourcePluginDir,
+    });
+    if (!resolved || !resolved.rawCfg || typeof resolved.rawCfg !== "object") {
+      throw new Error(`找不到 MCP 伺服器設定：${safeName}`);
     }
 
-    const pluginDir = toManagedMcpPluginDir(safeName);
+    const pluginDir = toManagedMcpPluginDir(safeName, resolved.sourcePluginDir);
     const destRoot = path.join(ws, ".agents", "plugins");
     fs.mkdirSync(destRoot, { recursive: true });
     const destDir = path.join(destRoot, pluginDir);
@@ -3775,14 +4074,20 @@ export class SkillDockManager {
       this._writeDisabledManifest(wsDisabledRoot, manifest);
     }
 
-    const cfgCopy = JSON.parse(JSON.stringify(rawCfg));
+    const cfgCopy = resolved.origPluginDir
+      ? resolvePluginRelativeMcpConfig(resolved.rawCfg, resolved.origPluginDir)
+      : JSON.parse(JSON.stringify(resolved.rawCfg));
     if (cfgCopy.env && typeof cfgCopy.env === "object" && "WORKSPACE_ROOT" in cfgCopy.env) {
       cfgCopy.env.WORKSPACE_ROOT = ws;
     }
 
+    const displayLabel =
+      resolved.resolvedSourceType === "global-plugin" && resolved.sourceLabel && resolved.sourceLabel.toLowerCase() !== safeName.toLowerCase()
+        ? `MCP: ${resolved.sourceLabel} (${safeName})`
+        : `MCP: ${safeName}`;
     const pluginMeta = {
       name: pluginDir,
-      displayName: `MCP: ${safeName}`,
+      displayName: displayLabel,
       version: "1.0.0",
       description: `Project-scoped MCP server (${safeName}) managed by Skill Dock.`,
     };
@@ -3808,6 +4113,8 @@ export class SkillDockManager {
       ok: true,
       mounted: true,
       serverName: safeName,
+      sourceType: resolved.resolvedSourceType,
+      sourcePluginDir: resolved.sourcePluginDir,
       pluginDir,
       workspacePath: destDir,
     };
@@ -3816,12 +4123,20 @@ export class SkillDockManager {
   /**
    * Unmount a Skill-Dock-managed project MCP wrapper (.agents/plugins/sd-mcp-<slug>/) from the workspace.
    */
-  unmountMcpFromWorkspace({ workspace = this.activeWorkspace, serverName }) {
+  unmountMcpFromWorkspace({ workspace = this.activeWorkspace, serverName, pluginDir = "", sourcePluginDir = "" }) {
     const ws = expandUserPath(workspace);
     const safeName = assertSafeSkillName(serverName);
-    const pluginDir = toManagedMcpPluginDir(safeName);
-    const res = this.unmountPluginFromWorkspace({ workspace: ws, pluginDir });
-    return { ok: true, removed: res.removed, serverName: safeName, pluginDir };
+    let targetDir = "";
+    if (pluginDir) {
+      targetDir = assertSafeSkillName(pluginDir);
+      if (!targetDir.startsWith(MCP_MANAGED_PREFIX)) {
+        throw new Error(`Security block: refusing to unmount non-Skill-Dock MCP plugin "${targetDir}"`);
+      }
+    } else {
+      targetDir = toManagedMcpPluginDir(safeName, sourcePluginDir);
+    }
+    const res = this.unmountPluginFromWorkspace({ workspace: ws, pluginDir: targetDir });
+    return { ok: true, removed: res.removed, serverName: safeName, pluginDir: targetDir };
   }
 
   /**

@@ -41,6 +41,7 @@ const store = {
   activeQuery: "",
   libraryTab: "skills", // 'skills' | 'mcps' | 'plugins'
   mcpLibQuery: "",
+  mcpSourceFilter: "all", // 'all' | 'library' | 'global-mcp' | 'global-plugin'
   query: "",
   libraryId: "",
   selectedTag: "",
@@ -103,6 +104,7 @@ const els = {
   mcpSearchBar: $("mcp-search-bar"),
   mcpSearchInput: $("mcp-search-input"),
   mcpSearchClearBtn: $("mcp-search-clear-btn"),
+  mcpSourceChips: $("mcp-source-chips"),
   searchInput: $("search-input"),
   searchClearBtn: $("search-clear-btn"),
   libraryChips: $("library-chips"),
@@ -470,6 +472,7 @@ function matchesActiveSearch(item, q) {
   const localizedTags = rawTags.map((tg) => tTag(tg));
   const hay = [
     item.name,
+    item.displayName,
     item.serverName,
     item.dirName,
     item.shortDescription,
@@ -477,6 +480,8 @@ function matchesActiveSearch(item, q) {
     item.endpointPreview,
     item.transport,
     item.sourceLabel,
+    item.sourcePluginDir,
+    item.sourcePluginName,
     item.relPath,
     item.pluginDir,
     ...(Array.isArray(item.envKeys) ? item.envKeys : []),
@@ -1029,14 +1034,38 @@ function renderLibrarySection() {
 
   if (store.libraryTab === "mcps") {
     els.paginationBar.hidden = true;
+    const libCount = mcpCatalog.filter((m) => m.sourceType === "library").length;
+    const globMcpCount = mcpCatalog.filter((m) => m.sourceType === "global-mcp").length;
+    const globPlugCount = mcpCatalog.filter((m) => m.sourceType === "global-plugin").length;
+    if (els.mcpSourceChips) {
+      const chips = [
+        { key: "all", label: t("mcpSrcAll", { count: mcpCatalog.length }) },
+        { key: "library", label: t("mcpSrcLibrary", { count: libCount }) },
+        { key: "global-mcp", label: t("mcpSrcGlobal", { count: globMcpCount }) },
+        { key: "global-plugin", label: t("mcpSrcPlugins", { count: globPlugCount }) },
+      ];
+      els.mcpSourceChips.innerHTML = chips
+        .map((c) => {
+          const active = store.mcpSourceFilter === c.key ? "active" : "";
+          return `<button type="button" class="chip ${active}" data-mcp-source-filter="${escapeHtml(c.key)}">${escapeHtml(c.label)}</button>`;
+        })
+        .join("");
+    }
+
     const mq = store.mcpLibQuery.trim().toLowerCase();
-    const filtered = mcpCatalog.filter((m) => matchesActiveSearch(m, mq));
+    const scopedBySrc =
+      store.mcpSourceFilter === "all"
+        ? mcpCatalog
+        : mcpCatalog.filter((m) => m.sourceType === store.mcpSourceFilter);
+    const filtered = scopedBySrc.filter((m) => matchesActiveSearch(m, mq));
 
     if (!filtered.length) {
       els.libraryList.innerHTML =
         mcpCatalog.length === 0
           ? `<div class="empty-state">${t("emptyMcpLibrary")}</div>`
-          : `<div class="empty-state">${escapeHtml(t("emptyMcpLibrarySearch", { query: store.mcpLibQuery }))}</div>`;
+          : mq
+          ? `<div class="empty-state">${escapeHtml(t("emptyMcpLibrarySearch", { query: store.mcpLibQuery }))}</div>`
+          : `<div class="empty-state">${escapeHtml(t("emptyMcpSourceScope"))}</div>`;
       return;
     }
 
@@ -1046,6 +1075,15 @@ function renderLibrarySection() {
           m.transport === "http"
             ? `<span class="badge badge-mcp-http">${escapeHtml(t("mcpTransportHttp"))}</span>`
             : `<span class="badge badge-mcp-stdio">${escapeHtml(t("mcpTransportStdio"))}</span>`;
+        const srcBadge = m.sourceLabel
+          ? `<span class="badge badge-local">${escapeHtml(tSource(m.sourceLabel))}</span>`
+          : "";
+        const globalStateBadge =
+          m.globalEnabled === true
+            ? `<span class="badge badge-synced">${escapeHtml(t("badgeGlobalActive"))}</span>`
+            : m.globalEnabled === false
+            ? `<span class="badge badge-neutral">${escapeHtml(t("badgeGlobalInactive"))}</span>`
+            : "";
         const toolsBadge =
           typeof m.toolsCount === "number"
             ? `<span class="badge badge-neutral">${escapeHtml(t("mcpToolsCount", { count: m.toolsCount }))}</span>`
@@ -1056,7 +1094,7 @@ function renderLibrarySection() {
           if (m.isManagedMount) {
             actionArea = `
               <span class="badge badge-synced">${escapeHtml(statusLbl)}</span>
-              <button type="button" class="btn btn-xs btn-danger" data-action="unmount-mcp" data-mcp="${escapeHtml(m.serverName)}">${escapeHtml(t("btnUnmount"))}</button>
+              <button type="button" class="btn btn-xs btn-danger" data-action="unmount-mcp" data-mcp="${escapeHtml(m.serverName)}" data-plugindir="${escapeHtml(m.mountedPluginDir || "")}" data-sourceplugindir="${escapeHtml(m.sourcePluginDir || "")}">${escapeHtml(t("btnUnmount"))}</button>
             `;
           } else {
             actionArea = `
@@ -1065,28 +1103,46 @@ function renderLibrarySection() {
             `;
           }
         } else {
-          actionArea = `<button type="button" class="btn btn-xs btn-primary" data-action="mount-mcp" data-mcp="${escapeHtml(m.serverName)}">${escapeHtml(t("btnEnableToProject"))}</button>`;
+          actionArea = `<button type="button" class="btn btn-xs btn-primary" data-action="mount-mcp" data-mcp="${escapeHtml(m.serverName)}" data-sourcetype="${escapeHtml(m.sourceType || "library")}" data-sourceplugindir="${escapeHtml(m.sourcePluginDir || "")}">${escapeHtml(t("btnEnableToProject"))}</button>`;
         }
-        const delBtn = `<button type="button" class="btn btn-xs btn-ghost" data-action="remove-mcp-lib" data-mcp="${escapeHtml(m.serverName)}" title="${escapeHtml(t("btnDeleteMcpTitle"))}">${escapeHtml(t("btnDeleteMcp"))}</button>`;
+        const offloadBtn = m.canMoveToLibrary
+          ? `<button type="button" class="btn btn-xs" data-action="move-global-mcp" data-mcp="${escapeHtml(m.serverName)}" title="${escapeHtml(t("btnMoveToLibraryTitle"))}">${escapeHtml(t("btnMoveToLibrary"))}</button>`
+          : "";
+        const viewBtn = m.configPath
+          ? `<button type="button" class="btn btn-xs btn-ghost" data-action="open-file" data-path="${escapeHtml(m.configPath)}" title="${escapeHtml(t("viewMcpConfigTitle"))}">${escapeHtml(t("btnView"))}</button>`
+          : "";
+        const delBtn = m.canDeleteFromLibrary
+          ? `<button type="button" class="btn btn-xs btn-ghost" data-action="remove-mcp-lib" data-mcp="${escapeHtml(m.serverName)}" title="${escapeHtml(t("btnDeleteMcpTitle"))}">${escapeHtml(t("btnDeleteMcp"))}</button>`
+          : "";
         const secretsMeta = renderMcpSecretsMetaHtml(m);
+        const fallbackFooter =
+          m.sourceType === "library"
+            ? "~/.skill-dock/mcp-library/mcp_library.json"
+            : m.sourceType === "global-mcp"
+            ? "~/.gemini/config/mcp_config.json"
+            : `~/.gemini/config/plugins/${m.sourcePluginDir}/mcp_config.json`;
 
         return `
           <div class="item-card">
             <div class="item-top">
               <div class="item-name-group">
-                <span class="item-name">${escapeHtml(m.name)}</span>
+                <span class="item-name">${escapeHtml(m.displayName || m.name)}</span>
                 ${transportBadge}
+                ${srcBadge}
+                ${globalStateBadge}
                 ${toolsBadge}
               </div>
               <div class="item-actions">
                 ${actionArea}
+                ${offloadBtn}
+                ${viewBtn}
                 ${delBtn}
               </div>
             </div>
             <div class="item-desc mcp-endpoint">${escapeHtml(m.endpointPreview || t("noDescription"))}</div>
             <div class="item-footer">
               <div class="item-footer-left">
-                ${secretsMeta || `<div class="item-meta"><span>~/.skill-dock/mcp-library/mcp_library.json</span></div>`}
+                ${secretsMeta || `<div class="item-meta"><span>${escapeHtml(fallbackFooter)}</span></div>`}
               </div>
               <span class="item-token">~${m.tokensEst} tok</span>
             </div>
@@ -1841,6 +1897,13 @@ els.mcpSearchClearBtn?.addEventListener("click", () => {
   els.mcpSearchInput.focus();
 });
 
+els.mcpSourceChips?.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-mcp-source-filter]");
+  if (!btn) return;
+  store.mcpSourceFilter = btn.dataset.mcpSourceFilter || "all";
+  renderLibrarySection();
+});
+
 els.addMcpBtn?.addEventListener("click", () => {
   els.mcpAddHint.innerHTML = t("mcpAddHint");
   els.mcpAddTextarea.value = "";
@@ -2404,6 +2467,8 @@ document.addEventListener("click", async (e) => {
       const res = await callTool("dock_mount_mcp", {
         workspace: store.state.workspace,
         serverName: btn.dataset.mcp,
+        sourceType: btn.dataset.sourcetype || undefined,
+        sourcePluginDir: btn.dataset.sourceplugindir || undefined,
       });
       store.state = res.state;
       renderAll();
@@ -2413,6 +2478,8 @@ document.addEventListener("click", async (e) => {
       const res = await callTool("dock_unmount_mcp", {
         workspace: store.state.workspace,
         serverName: btn.dataset.mcp,
+        pluginDir: btn.dataset.plugindir || undefined,
+        sourcePluginDir: btn.dataset.sourceplugindir || undefined,
       });
       store.state = res.state;
       renderAll();

@@ -1180,3 +1180,156 @@ test("MCP library supports JSON paste import, strict single-project sd-mcp wrapp
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+test("Multi-source MCP catalog discovers native global MCPs and disabled native plugins (figma, wordpress, relative-path plugins) and mounts safely", () => {
+  const { base, libDir, wsDir, dataDir } = makeTempEnv();
+  try {
+    const geminiRoot = path.join(base, "gemini");
+    const cfgDir = path.join(geminiRoot, "config");
+    const pluginsDir = path.join(cfgDir, "plugins");
+    const mcpLibraryPath = path.join(base, "mcp-lib", "mcp_library.json");
+    fs.mkdirSync(pluginsDir, { recursive: true });
+
+    // Global standalone MCP
+    fs.writeFileSync(
+      path.join(cfgDir, "mcp_config.json"),
+      JSON.stringify({ mcpServers: { "StitchMCP": { command: "npx", args: ["-y", "mcp-remote", "https://stitch.example.com/mcp"] } } })
+    );
+
+    // Mark all native plugins disabled in config.json (mirroring real Antigravity state)
+    fs.writeFileSync(
+      path.join(cfgDir, "config.json"),
+      JSON.stringify({
+        plugins: {
+          figma: { enabled: false },
+          wordpress: { enabled: false },
+          "code-graph-nexus": { enabled: false },
+        },
+      })
+    );
+
+    // Disabled native plugin 1: figma (HTTP serverUrl with header secret)
+    const figmaDir = path.join(pluginsDir, "figma");
+    fs.mkdirSync(figmaDir, { recursive: true });
+    fs.writeFileSync(path.join(figmaDir, "plugin.json"), JSON.stringify({ name: "figma", displayName: "Figma", version: "2.0.0" }));
+    fs.writeFileSync(
+      path.join(figmaDir, "mcp_config.json"),
+      JSON.stringify({ mcpServers: { figma: { serverUrl: "https://mcp.figma.com/mcp", headers: { Authorization: "Bearer FIGMA_SECRET_42" } } } })
+    );
+
+    // Disabled native plugin 2: wordpress (generic server name "mcp")
+    const wpDir = path.join(pluginsDir, "wordpress");
+    fs.mkdirSync(wpDir, { recursive: true });
+    fs.writeFileSync(path.join(wpDir, "plugin.json"), JSON.stringify({ name: "wordpress", displayName: "WordPress", version: "1.0.0" }));
+    fs.writeFileSync(
+      path.join(wpDir, "mcp_config.json"),
+      JSON.stringify({ mcpServers: { mcp: { serverUrl: "https://public-api.wordpress.com/wpcom/v2/mcp/v1" } } })
+    );
+
+    // Disabled native plugin 3: code-graph-nexus (${PLUGIN_ROOT} cwd + relative script arg + WORKSPACE_ROOT env)
+    const cgDir = path.join(pluginsDir, "code-graph-nexus");
+    fs.mkdirSync(path.join(cgDir, "scripts"), { recursive: true });
+    fs.mkdirSync(path.join(cgDir, "mcp", "dist"), { recursive: true });
+    fs.writeFileSync(path.join(cgDir, "mcp", "dist", "entry.js"), "// entry\n");
+    fs.writeFileSync(path.join(cgDir, "plugin.json"), JSON.stringify({ name: "code-graph-nexus", displayName: "Code Graph Nexus", version: "1.0.0" }));
+    fs.writeFileSync(
+      path.join(cgDir, "mcp_config.json"),
+      JSON.stringify({
+        mcpServers: {
+          "code-graph": {
+            command: "node",
+            args: ["mcp/dist/entry.js", "--flag"],
+            cwd: "${PLUGIN_ROOT}/scripts",
+            env: { WORKSPACE_ROOT: "/old/root", SECRET_CG: "CG_SECRET_99" },
+          },
+        },
+      })
+    );
+
+    // Self plugin skill-dock must be excluded from catalog to avoid self-duplication
+    const selfDir = path.join(pluginsDir, "skill-dock");
+    fs.mkdirSync(selfDir, { recursive: true });
+    fs.writeFileSync(path.join(selfDir, "plugin.json"), JSON.stringify({ name: "skill-dock", displayName: "Skill Dock", version: "1.1.0" }));
+    fs.writeFileSync(path.join(selfDir, "mcp_config.json"), JSON.stringify({ mcpServers: { "skill-dock-server": { command: "node", args: ["server.mjs"] } } }));
+
+    const mgr = new SkillDockManager({
+      dataDir,
+      initialWorkspace: wsDir,
+      geminiRoot,
+      pluginLibraryDir: path.join(base, "empty-plugs"),
+      libraryRulesDir: path.join(base, "lib-rules"),
+      libraryAgentsDir: path.join(base, "lib-agents"),
+      mcpLibraryPath,
+      mcpSchemaRoot: path.join(geminiRoot, "antigravity", "mcp"),
+    });
+    mgr.settings.libraries = [{ id: "lib1", name: "Lib 1", path: libDir, enabled: true }];
+    mgr._saveSettings();
+
+    const st0 = mgr.getFullState({ workspace: wsDir });
+    // Strict zero-secret-leak across all discovered plugins
+    const dump0 = JSON.stringify(st0);
+    assert.ok(!dump0.includes("FIGMA_SECRET_42"));
+    assert.ok(!dump0.includes("CG_SECRET_99"));
+
+    // Discovers StitchMCP (global-mcp) + figma, wordpress, code-graph-nexus (global-plugin, all disabled globally)
+    assert.equal(st0.mcpCatalog.length, 4);
+    assert.equal(st0.mcpCatalog.some((m) => m.serverName === "skill-dock-server"), false);
+
+    const figmaCat = st0.mcpCatalog.find((m) => m.sourcePluginDir === "figma");
+    assert.equal(figmaCat.sourceType, "global-plugin");
+    assert.equal(figmaCat.globalEnabled, false);
+    assert.equal(figmaCat.managedPluginDir, "sd-mcp-figma");
+
+    const wpCat = st0.mcpCatalog.find((m) => m.sourcePluginDir === "wordpress");
+    assert.equal(wpCat.displayName, "WordPress (mcp)");
+    assert.equal(wpCat.managedPluginDir, "sd-mcp-wordpress-mcp");
+
+    // Mount disabled figma & wordpress directly into project as isolated wrappers
+    const figmaMount = mgr.mountMcpInWorkspace({
+      workspace: wsDir,
+      serverName: "figma",
+      sourceType: "global-plugin",
+      sourcePluginDir: "figma",
+    });
+    assert.equal(figmaMount.pluginDir, "sd-mcp-figma");
+
+    const wpMount = mgr.mountMcpInWorkspace({
+      workspace: wsDir,
+      serverName: "mcp",
+      sourceType: "global-plugin",
+      sourcePluginDir: "wordpress",
+    });
+    assert.equal(wpMount.pluginDir, "sd-mcp-wordpress-mcp");
+
+    // Mount code-graph-nexus and verify ${PLUGIN_ROOT}, relative script arg, and WORKSPACE_ROOT are all resolved!
+    const cgMount = mgr.mountMcpInWorkspace({
+      workspace: wsDir,
+      serverName: "code-graph",
+      sourceType: "global-plugin",
+      sourcePluginDir: "code-graph-nexus",
+    });
+    const cgMountedCfg = JSON.parse(fs.readFileSync(path.join(cgMount.workspacePath, "mcp_config.json"), "utf8"));
+    const cgSrv = cgMountedCfg.mcpServers["code-graph"];
+    assert.equal(cgSrv.cwd, path.join(cgDir, "scripts"));
+    assert.equal(cgSrv.args[0], path.join(cgDir, "mcp", "dist", "entry.js"));
+    assert.equal(cgSrv.args[1], "--flag");
+    assert.equal(cgSrv.env.WORKSPACE_ROOT, wsDir);
+    assert.equal(cgSrv.env.SECRET_CG, "CG_SECRET_99");
+
+    // Verify mounted status in catalog & precise unmount + security block against non-sd-mcp dir
+    const st1 = mgr.getFullState({ workspace: wsDir });
+    assert.equal(st1.mcpCatalog.find((m) => m.sourcePluginDir === "wordpress").isMountedInWorkspace, true);
+    assert.equal(st1.mcpCatalog.find((m) => m.sourcePluginDir === "wordpress").isManagedMount, true);
+
+    assert.throws(() => mgr.unmountMcpFromWorkspace({ workspace: wsDir, serverName: "mcp", pluginDir: "other-plugin" }));
+    const wpUnmount = mgr.unmountMcpFromWorkspace({
+      workspace: wsDir,
+      serverName: "mcp",
+      pluginDir: "sd-mcp-wordpress-mcp",
+    });
+    assert.equal(wpUnmount.removed, true);
+    assert.equal(fs.existsSync(wpMount.workspacePath), false);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});

@@ -794,17 +794,24 @@ async function main() {
     server,
     "dock_mount_mcp",
     {
-      description: "Mount a single MCP server from the MCP library strictly into the current workspace as .agents/plugins/sd-mcp-<slug>/.",
+      description: "Mount a single MCP server (from MCP library, global mcp_config, or any installed native plugin) strictly into the current workspace as .agents/plugins/sd-mcp-<slug>/.",
       inputSchema: {
         workspace: z.string().optional(),
         serverName: z.string().min(1),
+        sourceType: z.enum(["library", "global-mcp", "global-plugin"]).optional(),
+        sourcePluginDir: z.string().optional(),
       },
       _meta: APP_ONLY,
     },
     async (args) => {
       try {
         const ws = args.workspace || manager.activeWorkspace;
-        const result = manager.mountMcpInWorkspace({ workspace: ws, serverName: args.serverName });
+        const result = manager.mountMcpInWorkspace({
+          workspace: ws,
+          serverName: args.serverName,
+          sourceType: args.sourceType || "",
+          sourcePluginDir: args.sourcePluginDir || "",
+        });
         const state = manager.getFullState({ workspace: ws, forceRefresh: true });
         return okResult("mcp_mounted", { ...result, state });
       } catch (err) {
@@ -821,13 +828,20 @@ async function main() {
       inputSchema: {
         workspace: z.string().optional(),
         serverName: z.string().min(1),
+        pluginDir: z.string().optional(),
+        sourcePluginDir: z.string().optional(),
       },
       _meta: APP_ONLY,
     },
     async (args) => {
       try {
         const ws = args.workspace || manager.activeWorkspace;
-        const result = manager.unmountMcpFromWorkspace({ workspace: ws, serverName: args.serverName });
+        const result = manager.unmountMcpFromWorkspace({
+          workspace: ws,
+          serverName: args.serverName,
+          pluginDir: args.pluginDir || "",
+          sourcePluginDir: args.sourcePluginDir || "",
+        });
         const state = manager.getFullState({ workspace: ws, forceRefresh: true });
         return okResult("mcp_unmounted", { ...result, state });
       } catch (err) {
