@@ -1,8 +1,9 @@
 {
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "skill-dock",
   "displayName": "Skill Dock",
   "version": "1.1.0",
-  "description": "Cross-platform Antigravity MCP App panel for managing workspace skills, rules, agents, MCP servers, and project-scoped plugins: browse and search your local master library with bilingual Chinese/English BM25 ranking, offload heavy global MCP servers into an on-demand MCP library, toggle customizations, diff & sync changes back to master libraries, and run Skill Mixer.",
+  "description": "Visually manage workspace Skills, Rules, Agents, and MCP servers in Antigravity with bilingual BM25 search, on-demand per-project mounting, and Skill Mixer.",
   "logo": "assets/logo.svg",
   "author": {
     "name": "gjellerup1857",
@@ -10,9 +11,18 @@
   },
   "homepage": "https://github.com/gjellerup1857/skill-dock",
   "repository": "https://github.com/gjellerup1857/skill-dock",
+  "license": "MIT",
+  "keywords": [
+    "skills",
+    "mcp",
+    "mcp-app",
+    "rules",
+    "devtools",
+    "productivity"
+  ],
   "suggestedPrompts": [
-    "打開 Skill Dock 面板檢視目前專案已掛載的 Skills、Rules 與 Agents",
-    "用 Skill Dock 搜尋總庫中與目前任務相關的技能並按需啟用",
-    "開啟 Skill Dock 執行專案優化或使用 Skill Mixer 整理總庫重複技能"
+    "Open Skill Dock to inspect active Skills, Rules, Agents, and MCP servers in this project",
+    "Search my local Skill Dock library for relevant skills and mount them on demand",
+    "Open Skill Dock to audit this workspace or run Skill Mixer to deduplicate overlapping skills"
   ]
 }

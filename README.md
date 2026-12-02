@@ -133,6 +133,16 @@ npm test
 
 ---
 
+## Dock 系列外掛生態 Dock Plugin Family
+
+| Plugin | Focus | Install Command |
+| :--- | :--- | :--- |
+| **[Skill Dock](https://github.com/gjellerup1857/skill-dock)** | Per-project Skills, Rules, Agents & MCP library manager + Skill Mixer | `agy plugin install https://github.com/gjellerup1857/skill-dock` |
+| **[Agent Dock](https://github.com/gjellerup1857/agent-dock)** | Inline `/new-agent` builder, live Subagent Radar (`/save-agent`), and `@rules:agent-` mention bridge | `agy plugin install https://github.com/gjellerup1857/agent-dock` |
+| **[MCP Dock](https://github.com/gjellerup1857/mcp-dock)** | Inline `/new-mcp` builder & JSON importer, live Stdio/HTTP connection probe, and 3-scope MCP manager | `agy plugin install https://github.com/gjellerup1857/mcp-dock` |
+
+---
+
 ## Support
 
 如果 Skill Dock 有幫你節省時間，歡迎請作者喝一杯咖啡支持持續維護與開源更新！  
