@@ -10,6 +10,26 @@
 
 ---
 
+## 為什麼需要 Skill Dock？Why Skill Dock?
+
+在未安裝 Skill Dock 前，由於 Antigravity 全域設定的載入機制，所有專案與專案外純對話（Conversations）都會被迫載入同一包膨脹的全域 Skills 與 MCP，容易消耗完 `20,000`-token 預算並互相搶觸發。安裝 **Skill Dock** 後，所有常用技能與重型 MCP 統一收進本機總庫、**按單一專案按需掛載**——如下圖實測，每個專案與純對話皆擁有獨立精瘦的 Usage Breakdown：
+
+![Before vs. After Skill Dock — Antigravity Customizations Token Usage Breakdown](./assets/screenshots/01-before-after-usage.png)
+
+---
+
+## 介面預覽 Screenshots
+
+| 當前專案全景（Skills · Rules · Agents · 即時開關） | 專案與全域 MCP 管理（密鑰脫敏 · 一鍵移至總庫降載） |
+| :---: | :---: |
+| ![Current Project Overview](./assets/screenshots/02-project-overview.png) | ![MCP Management & Offload](./assets/screenshots/03-mcp-management.png) |
+
+| 總庫三軌按需掛載（雙語 BM25 搜尋 · 批次啟用） | Skill Mixer（1,900+ 技能毫秒級去重與合併分析） |
+| :---: | :---: |
+| ![Master Library BM25 Search](./assets/screenshots/04-master-library.png) | ![Skill Mixer Deduplication](./assets/screenshots/05-skill-mixer.png) |
+
+---
+
 ## 核心功能 Highlights
 
 - **當前專案全景透視（Current Project）**：
