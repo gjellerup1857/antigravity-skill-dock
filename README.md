@@ -4,15 +4,22 @@
 [![Node.js >= 18](https://img.shields.io/badge/Node.js-%3E%3D18-339933.svg)](https://nodejs.org/)
 [![Platform: macOS | Windows | Linux](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-6e56cf.svg)](#installation)
 
-> **跨平台、零執行期依賴的 Antigravity 原生 MCP App 外掛** — 讓你在側邊面板直覺管理每個專案實際生效的 **Skills、Rules、Agents、MCP 與專案級外掛套件**，支援繁中／英文雙語 BM25 搜尋、即時開關、MCP 總庫與全域 MCP 降載、異動差異比對回寫總庫，以及 **Skill Mixer** 總庫去重與合併分析。
+> **Keep every Antigravity project cleanly under its 20,000-token customization budget and cut baseline prompt bloat by up to 70%** — move heavy global Skills & MCP servers into a local library, mount only what the active workspace needs in one click, and sync edits back with side-by-side diffs.
 >
-> **A cross-platform, zero-runtime-dependency native MCP App plugin for Google Antigravity** to visually inspect, search, toggle, diff/sync, offload global MCP servers, and deduplicate your workspace Skills, Rules, Agents, MCPs, and project-scoped plugins — 100% locally.
+> **幫你的 Antigravity 專案把基礎提示膨脹降低最高 70%、穩穩守住 `20,000`-token 預算上限**——將膨脹的全域 Skills 與重型 MCP 統一收進本機總庫，依當前工作區按需一鍵掛載、即時開關，並以雙欄 Diff 回寫總庫。
 
 ---
 
-## 為什麼需要 Skill Dock？Why Skill Dock?
+## Before vs. After Skill Dock
 
-在未安裝 Skill Dock 前，由於 Antigravity 全域設定的載入機制，所有專案與專案外純對話（Conversations）都會被迫載入同一包膨脹的全域 Skills 與 MCP，容易消耗完 `20,000`-token 預算並互相搶觸發。安裝 **Skill Dock** 後，所有常用技能與重型 MCP 統一收進本機總庫、**按單一專案按需掛載**——如下圖實測，每個專案與純對話皆擁有獨立精瘦的 Usage Breakdown：
+| Workflow | Before (Default Global Config) | After (With Skill Dock) |
+| :--- | :--- | :--- |
+| **Baseline Prompt Budget** | Every project and standalone chat loads the entire bloated global Skills & MCP pool, burning through the `20,000`-token budget and causing trigger collisions. | Global items are offloaded to a local library and mounted **per project on demand** — each workspace stays lean and fast. |
+| **Finding & Loading Skills** | Manually hunting through folders and copying `SKILL.md` files by hand across projects. | Millisecond bilingual (EN / 繁中) **BM25 search** across 1,900+ skills with multi-select 1-click mount. |
+| **Maintaining & Deduplicating** | Edits made inside a project drift from your master copy; duplicate skills silently accumulate. | Built-in **Diff & Sync** writes project improvements back cleanly, and **Skill Mixer** detects overlapping skills automatically. |
+| **Heavy Global MCP Servers** | Heavy MCP servers stay loaded in every unrelated chat and risk leaking keys when edited via prompts. | One-click **Offload to Library** with strict secret redaction, re-mounted only in projects that need them. |
+
+在未安裝 Skill Dock 前，所有專案與純對話都被迫載入同一包膨脹的全域設定；安裝後，每個專案皆擁有獨立精瘦的 Usage Breakdown（如下圖實測對比）：
 
 ![Before vs. After Skill Dock — Antigravity Customizations Token Usage Breakdown](./assets/screenshots/01-before-after-usage.png)
 
@@ -52,10 +59,14 @@
 
 ---
 
-## 系統需求 Requirements
+## 相容性與系統需求 Compatibility & Requirements
 
-- **Google Antigravity**（支援 MCP Apps 與外掛系統之桌面版或 CLI）
-- **Node.js ≥ 18.0.0**（macOS / Windows / Linux 皆支援）
+| Host / Platform | Support | Available Capabilities |
+| :--- | :---: | :--- |
+| **Antigravity Desktop App (2.0+)** | ✅ Full | Interactive Side Panel (`aux_pane`), Left Sidebar (`global`), `/skill-dock` skill & automatic workspace hooks |
+| **Antigravity IDE** | ✅ Full | Interactive Side Panel (`aux_pane`), `/skill-dock` skill, project-scoped plugins & hooks |
+| **Antigravity CLI (`agy`)** | ✅ Supported | `agy plugin install/enable/validate`, `/skill-dock` skill, MCP tools & workspace-tracking hooks (interactive UI panel requires Desktop/IDE) |
+| **Operating Systems** | ✅ Cross-Platform | **macOS**, **Windows**, and **Linux** (requires **Node.js ≥ 18.0.0**, zero external runtime dependencies) |
 
 ---
 
