@@ -77,12 +77,12 @@
 本倉庫已內含預先打包的零依賴成品（`dist/` 與 `scripts/`），無須手動 `npm install`：
 
 ```bash
-agy plugin install https://github.com/gjellerup1857/skill-dock
+agy plugin install https://github.com/gjellerup1857/antigravity-skill-dock
 ```
 
 ### 方式二：下載 Release 壓縮包執行一鍵腳本（免 Git、免 npm）
 
-前往 [Releases](https://github.com/gjellerup1857/skill-dock/releases) 下載 `skill-dock-v1.1.0.zip` 解壓縮後執行：
+前往 [Releases](https://github.com/gjellerup1857/antigravity-skill-dock/releases) 下載 `skill-dock-v1.1.0.zip` 解壓縮後執行：
 
 **macOS / Linux：**
 ```bash
@@ -101,8 +101,8 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 ### 方式三：從原始碼自行建置（開發者）
 
 ```bash
-git clone https://github.com/gjellerup1857/skill-dock.git
-cd skill-dock
+git clone https://github.com/gjellerup1857/antigravity-skill-dock.git
+cd antigravity-skill-dock
 npm ci
 npm run build
 npm test
@@ -148,9 +148,9 @@ npm test
 
 | Plugin | Focus | Install Command |
 | :--- | :--- | :--- |
-| **[Skill Dock](https://github.com/gjellerup1857/skill-dock)** | Per-project Skills, Rules, Agents & MCP library manager + Skill Mixer | `agy plugin install https://github.com/gjellerup1857/skill-dock` |
-| **[Agent Dock](https://github.com/gjellerup1857/agent-dock)** | Inline `/new-agent` builder, live Subagent Radar (`/save-agent`), and `@rules:agent-` mention bridge | `agy plugin install https://github.com/gjellerup1857/agent-dock` |
-| **[MCP Dock](https://github.com/gjellerup1857/mcp-dock)** | Inline `/new-mcp` builder & JSON importer, live Stdio/HTTP connection probe, and 3-scope MCP manager | `agy plugin install https://github.com/gjellerup1857/mcp-dock` |
+| **[Skill Dock](https://github.com/gjellerup1857/antigravity-skill-dock)** | Per-project Skills, Rules, Agents & MCP library manager + Skill Mixer | `agy plugin install https://github.com/gjellerup1857/antigravity-skill-dock` |
+| **[Agent Dock](https://github.com/gjellerup1857/antigravity-agent-dock)** | Inline `/new-agent` builder, live Subagent Radar (`/save-agent`), and `@rules:agent-` mention bridge | `agy plugin install https://github.com/gjellerup1857/antigravity-agent-dock` |
+| **[MCP Dock](https://github.com/gjellerup1857/antigravity-mcp-dock)** | Inline `/new-mcp` builder & JSON importer, live Stdio/HTTP connection probe, and 3-scope MCP manager | `agy plugin install https://github.com/gjellerup1857/antigravity-mcp-dock` |
 
 ---
 

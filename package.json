@@ -9,10 +9,10 @@
     "email": "gjellerup1857@gmail.com",
     "url": "https://www.linkedin.com/in/gjellerup1857"
   },
-  "homepage": "https://github.com/gjellerup1857/skill-dock#readme",
+  "homepage": "https://github.com/gjellerup1857/antigravity-skill-dock#readme",
   "repository": {
     "type": "git",
-    "url": "https://github.com/gjellerup1857/skill-dock.git"
+    "url": "https://github.com/gjellerup1857/antigravity-skill-dock.git"
   },
   "engines": {
     "node": ">=18.0.0"
