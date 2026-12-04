@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { SkillBM25Index } from "../server/bm25.mjs";
 import {
   META_FILENAME,
@@ -1330,6 +1332,88 @@ test("Multi-source MCP catalog discovers native global MCPs and disabled native 
     assert.equal(wpUnmount.removed, true);
     assert.equal(fs.existsSync(wpMount.workspacePath), false);
   } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("MCP server tools/list declares all 4 standard annotations, drops CSRF token/fetch, and honors host _meta workspace", async () => {
+  const testDir = path.dirname(fileURLToPath(import.meta.url));
+  const pluginRoot = path.resolve(testDir, "..");
+  const srcIndex = fs.readFileSync(path.join(pluginRoot, "server", "index.mjs"), "utf8");
+  const distServer = fs.readFileSync(path.join(pluginRoot, "dist", "server.mjs"), "utf8");
+
+  // Regression guard: zero credential reads and zero outbound fetch calls
+  assert.equal(srcIndex.includes("ANTIGRAVITY_CSRF_TOKEN"), false);
+  assert.equal(srcIndex.includes("ANTIGRAVITY_LS_ADDRESS"), false);
+  assert.equal(/\bfetch\s*\(/.test(srcIndex), false);
+  assert.equal(distServer.includes("ANTIGRAVITY_CSRF_TOKEN"), false);
+  assert.equal(distServer.includes("ANTIGRAVITY_LS_ADDRESS"), false);
+
+  const { base, wsDir, dataDir } = makeTempEnv();
+  const child = spawn(process.execPath, [path.join(pluginRoot, "dist", "server.mjs"), `--data-dir=${dataDir}`], {
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  let buf = "";
+  const pending = new Map();
+  child.stdout.setEncoding("utf8");
+  child.stdout.on("data", (chunk) => {
+    buf += chunk;
+    const lines = buf.split("\n");
+    buf = lines.pop() || "";
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      const msg = JSON.parse(line);
+      if (msg.id && pending.has(msg.id)) {
+        pending.get(msg.id)(msg);
+        pending.delete(msg.id);
+      }
+    }
+  });
+  const rpc = (id, method, params = {}) =>
+    new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`RPC timeout: ${method}`)), 8000);
+      pending.set(id, (msg) => {
+        clearTimeout(timer);
+        resolve(msg);
+      });
+      child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+    });
+
+  try {
+    const init = await rpc(1, "initialize", {
+      protocolVersion: "2024-11-05",
+      capabilities: {},
+      clientInfo: { name: "test", version: "1.0.0" },
+    });
+    assert.equal(init.result?.serverInfo?.name, "skill-dock");
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+
+    const listRes = await rpc(2, "tools/list", {});
+    const tools = listRes.result?.tools || [];
+    assert.equal(tools.length, 27);
+    for (const t of tools) {
+      assert.ok(t.annotations, `Missing annotations on ${t.name}`);
+      for (const k of ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"]) {
+        assert.equal(typeof t.annotations[k], "boolean", `Expected boolean ${k} on ${t.name}`);
+      }
+      assert.equal(t.annotations.openWorldHint, false, `Expected local-only openWorldHint=false on ${t.name}`);
+    }
+    const byName = new Map(tools.map((t) => [t.name, t]));
+    assert.equal(byName.get("open_skill_dock").annotations.readOnlyHint, true);
+    assert.equal(byName.get("search_library_skills").annotations.readOnlyHint, true);
+    assert.equal(byName.get("dock_disable_skill").annotations.destructiveHint, true);
+    assert.equal(byName.get("dock_sync_to_library").annotations.destructiveHint, true);
+    assert.equal(byName.get("dock_remove_mcp_library").annotations.destructiveHint, true);
+
+    // Verify local host _meta workspace hint works end-to-end without LS HTTP call
+    const openRes = await rpc(3, "tools/call", {
+      name: "open_skill_dock",
+      arguments: {},
+      _meta: { "antigravity.google/workspace": wsDir },
+    });
+    assert.equal(openRes.result?.structuredContent?.state?.workspace, path.resolve(wsDir));
+  } finally {
+    child.kill();
     fs.rmSync(base, { recursive: true, force: true });
   }
 });

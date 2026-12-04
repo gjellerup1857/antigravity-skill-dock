@@ -67,45 +67,40 @@ function errResult(err) {
   };
 }
 
-async function queryLatestAntigravityConversation() {
-  const addr = process.env.ANTIGRAVITY_LS_ADDRESS;
-  const token = process.env.ANTIGRAVITY_CSRF_TOKEN;
-  if (!addr || !token) return null;
+function extractHostWorkspaceHints(extra) {
+  const out = { workspace: "", projectId: "" };
+  if (!extra || typeof extra !== "object") return out;
+  const sources = [
+    extra._meta,
+    extra._meta?.["com.google.antigravity/context"],
+    extra._meta?.["com.google.antigravity"],
+    extra._meta?.antigravity,
+    extra.requestInfo,
+  ].filter((s) => s && typeof s === "object");
 
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 600);
-  try {
-    const res = await fetch(
-      `http://${addr}/product.v1.ConversationService/ListConversations`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Connect-Protocol-Version": "1",
-          "x-antigravity-csrf-token": token,
-        },
-        body: JSON.stringify({ pageSize: 5, includeArchived: false }),
-        signal: ctrl.signal,
-      }
-    );
-    if (!res.ok) return null;
-    const data = await res.json();
-    const convs = Array.isArray(data?.conversations) ? data.conversations : [];
-    const withProject = convs.filter((c) => c?.metadata?.projectId && c.metadata.projectId !== "outside-of-project");
-    if (!withProject.length) return null;
-    // Prefer any currently running conversation; otherwise most recently updated conversation
-    const chosen = withProject.find((c) => c?.state?.runState === "RUN_STATE_RUNNING") || withProject[0];
-    return {
-      id: chosen.id,
-      projectId: chosen.metadata.projectId,
-      runState: chosen.state?.runState || "",
-      updateTime: chosen.state?.updateTime || "",
-    };
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
+  for (const s of sources) {
+    if (!out.workspace) {
+      const ws =
+        s["antigravity.google/workspace"] ||
+        s["com.google.antigravity/workspace"] ||
+        s.workspace ||
+        s.workspacePath ||
+        s.workspace_path ||
+        s.cwd ||
+        "";
+      if (typeof ws === "string" && ws.trim()) out.workspace = ws.trim();
+    }
+    if (!out.projectId) {
+      const pid =
+        s["antigravity.google/project_id"] ||
+        s["com.google.antigravity/project_id"] ||
+        s.projectId ||
+        s.project_id ||
+        "";
+      if (typeof pid === "string" && pid.trim()) out.projectId = pid.trim();
+    }
   }
+  return out;
 }
 
 async function main() {
@@ -113,11 +108,11 @@ async function main() {
   const manager = new SkillDockManager({ dataDir });
 
   const server = new McpServer(
-    { name: "skill-dock", version: "1.1.0" },
+    { name: "skill-dock", version: "1.1.1" },
     { capabilities: { resources: {}, tools: {} } }
   );
 
-  async function detectCurrentWorkspace(explicitWorkspace = "") {
+  async function detectCurrentWorkspace(explicitWorkspace = "", extra = {}) {
     let mcpRoots = [];
     try {
       const caps = server.server.getClientCapabilities();
@@ -128,8 +123,25 @@ async function main() {
     } catch {
       // Ignore if host does not support live listRoots
     }
-    const lsConversation = explicitWorkspace ? null : await queryLatestAntigravityConversation();
-    return manager.resolveAutoWorkspace({ explicitWorkspace, mcpRoots, lsConversation });
+    const hostHints = extractHostWorkspaceHints(extra);
+    const effectiveExplicit = explicitWorkspace || hostHints.workspace || "";
+    const envProjectId = process.env.ANTIGRAVITY_PROJECT_ID || "";
+    const lsConversation = !effectiveExplicit
+      ? hostHints.projectId
+        ? {
+            projectId: hostHints.projectId,
+            runState: "RUN_STATE_RUNNING",
+            updateTime: new Date().toISOString(),
+          }
+        : envProjectId
+          ? {
+              projectId: envProjectId,
+              runState: "RUN_STATE_IDLE",
+              updateTime: "",
+            }
+          : null
+      : null;
+    return manager.resolveAutoWorkspace({ explicitWorkspace: effectiveExplicit, mcpRoots, lsConversation });
   }
 
   // Initial best-effort workspace detection when connected
@@ -179,6 +191,12 @@ async function main() {
       inputSchema: {
         workspace: z.string().optional().describe("Optional absolute path to the project workspace folder."),
       },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       _meta: {
         ui: {
           resourceUri: APP_URI,
@@ -192,9 +210,9 @@ async function main() {
         },
       },
     },
-    async (args = {}) => {
+    async (args = {}, extra = {}) => {
       try {
-        await detectCurrentWorkspace(args.workspace || "");
+        await detectCurrentWorkspace(args.workspace || "", extra);
         const state = manager.getFullState({ workspace: manager.activeWorkspace, forceRefresh: true });
         const initialCatalog = manager.searchLibrary({
           workspace: manager.activeWorkspace,
@@ -228,6 +246,12 @@ async function main() {
         tag: z.string().optional().describe("Optional domain tag filter (e.g. 前端, 後端, WordPress, SEO, 區塊鏈, 逆向, 資安)."),
         top_k: z.number().int().min(1).max(15).optional().describe("Max candidates to return (default 5, max 15)."),
         workspace: z.string().optional().describe("Optional workspace path to check whether candidates are already enabled."),
+      },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
       },
       _meta: {
         ui: {
@@ -288,11 +312,17 @@ async function main() {
     {
       description: "Re-detect the active Antigravity project folder automatically.",
       inputSchema: {},
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       _meta: APP_ONLY,
     },
-    async () => {
+    async (_args = {}, extra = {}) => {
       try {
-        const detected = await detectCurrentWorkspace("");
+        const detected = await detectCurrentWorkspace("", extra);
         const state = manager.getFullState({ workspace: detected.workspace, forceRefresh: true });
         return okResult("detected", { ok: true, detected, state });
       } catch (err) {
@@ -309,6 +339,12 @@ async function main() {
       inputSchema: {
         workspace: z.string().optional(),
         forceRefresh: z.boolean().optional(),
+      },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
       },
       _meta: APP_ONLY,
     },
@@ -339,6 +375,12 @@ async function main() {
         limit: z.number().int().min(1).max(200).optional(),
         offset: z.number().int().min(0).optional(),
         forceRefresh: z.boolean().optional(),
+      },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
       },
       _meta: APP_ONLY,
     },
@@ -373,6 +415,12 @@ async function main() {
         libraryId: z.string().optional(),
         tag: z.string().optional(),
       },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       _meta: APP_ONLY,
     },
     async (args = {}) => {
@@ -400,6 +448,12 @@ async function main() {
       inputSchema: {
         workspace: z.string().optional(),
       },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       _meta: APP_ONLY,
     },
     async (args = {}) => {
@@ -422,6 +476,12 @@ async function main() {
         skillName: z.string().min(1),
         tags: z.array(z.string()).optional(),
         resetToAuto: z.boolean().optional(),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
       },
       _meta: APP_ONLY,
     },
@@ -449,6 +509,12 @@ async function main() {
         workspace: z.string().optional(),
         skillName: z.string().min(1),
         libraryId: z.string().optional(),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
       },
       _meta: APP_ONLY,
     },
@@ -485,6 +551,12 @@ async function main() {
           .min(1)
           .max(200),
       },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       _meta: APP_ONLY,
     },
     async (args) => {
@@ -511,6 +583,12 @@ async function main() {
         workspace: z.string().optional(),
         skillName: z.string().min(1),
       },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       _meta: APP_ONLY,
     },
     async (args) => {
@@ -534,6 +612,12 @@ async function main() {
         skillName: z.string().min(1),
         targetLibraryId: z.string().optional(),
         removeFromWorkspace: z.boolean().optional(),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: true,
+        openWorldHint: false,
       },
       _meta: APP_ONLY,
     },
@@ -563,6 +647,12 @@ async function main() {
         workspace: z.string().optional(),
         skillName: z.string().min(1),
         force: z.boolean().optional(),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: true,
+        openWorldHint: false,
       },
       _meta: APP_ONLY,
     },
@@ -597,6 +687,12 @@ async function main() {
           })
         ),
       },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
       _meta: APP_ONLY,
     },
     async (args) => {
@@ -627,6 +723,12 @@ async function main() {
         toggleId: z.string().optional(),
         enable: z.boolean(),
       },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       _meta: APP_ONLY,
     },
     async (args) => {
@@ -648,6 +750,12 @@ async function main() {
       description: "Inspect all modified/unsynced workspace Skills, Rules, and Agents with original vs modified diffs.",
       inputSchema: {
         workspace: z.string().optional(),
+      },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
       },
       _meta: APP_ONLY,
     },
@@ -680,6 +788,12 @@ async function main() {
           )
           .optional(),
       },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
       _meta: APP_ONLY,
     },
     async (args = {}) => {
@@ -707,6 +821,12 @@ async function main() {
         workspace: z.string().optional(),
         pluginDir: z.string().min(1),
       },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       _meta: APP_ONLY,
     },
     async (args) => {
@@ -729,6 +849,12 @@ async function main() {
       inputSchema: {
         workspace: z.string().optional(),
         pluginDir: z.string().min(1),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: true,
+        openWorldHint: false,
       },
       _meta: APP_ONLY,
     },
@@ -753,6 +879,12 @@ async function main() {
         workspace: z.string().optional(),
         jsonText: z.string().min(2),
       },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       _meta: APP_ONLY,
     },
     async (args) => {
@@ -775,6 +907,12 @@ async function main() {
       inputSchema: {
         workspace: z.string().optional(),
         serverName: z.string().min(1),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: true,
+        openWorldHint: false,
       },
       _meta: APP_ONLY,
     },
@@ -800,6 +938,12 @@ async function main() {
         serverName: z.string().min(1),
         sourceType: z.enum(["library", "global-mcp", "global-plugin"]).optional(),
         sourcePluginDir: z.string().optional(),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
       },
       _meta: APP_ONLY,
     },
@@ -831,6 +975,12 @@ async function main() {
         pluginDir: z.string().optional(),
         sourcePluginDir: z.string().optional(),
       },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       _meta: APP_ONLY,
     },
     async (args) => {
@@ -860,6 +1010,12 @@ async function main() {
         serverName: z.string().min(1),
         mountInWorkspace: z.boolean().optional(),
       },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
       _meta: APP_ONLY,
     },
     async (args) => {
@@ -886,6 +1042,12 @@ async function main() {
       inputSchema: {
         theme: z.enum(["auto", "light", "dark"]),
       },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       _meta: APP_ONLY,
     },
     async (args) => {
@@ -905,6 +1067,12 @@ async function main() {
       description: "Persist the user's UI language preference (en, zh-TW, zh-CN, ja, ko).",
       inputSchema: {
         locale: z.enum(["en", "zh-TW", "zh-CN", "ja", "ko"]),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
       },
       _meta: APP_ONLY,
     },
@@ -929,6 +1097,12 @@ async function main() {
         name: z.string().optional(),
         libPath: z.string().optional(),
         enabled: z.boolean().optional(),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: false,
       },
       _meta: APP_ONLY,
     },
