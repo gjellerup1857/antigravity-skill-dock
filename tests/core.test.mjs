@@ -1417,3 +1417,204 @@ test("MCP server tools/list declares all 4 standard annotations, drops CSRF toke
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+test("MCP server full 27-tool end-to-end RPC coverage inside isolated HOME sandbox", async () => {
+  const testDir = path.dirname(fileURLToPath(import.meta.url));
+  const pluginRoot = path.resolve(testDir, "..");
+  const { base, libDir, wsDir, dataDir } = makeTempEnv();
+  const fakeHome = path.join(base, "fake-home");
+  const pluginLibEntry = path.join(fakeHome, ".skill-dock", "plugin-library", "demo-plug");
+  const geminiConfigDir = path.join(fakeHome, ".gemini", "config");
+  fs.mkdirSync(pluginLibEntry, { recursive: true });
+  fs.mkdirSync(geminiConfigDir, { recursive: true });
+
+  // Prepare isolated library skills, plugin bundle, and global MCP config
+  writeSkill(libDir, "alpha-skill", { description: "Alpha testing workflow for frontend builds." });
+  writeSkill(libDir, "beta-skill", { description: "Beta testing workflow for backend builds." });
+  fs.writeFileSync(
+    path.join(pluginLibEntry, "plugin.json"),
+    JSON.stringify({ name: "demo-plug", version: "1.0.0", description: "Demo plugin" }, null, 2),
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(geminiConfigDir, "mcp_config.json"),
+    JSON.stringify(
+      {
+        mcpServers: {
+          "global-demo-mcp": { command: "node", args: ["-v"] },
+        },
+      },
+      null,
+      2
+    ),
+    "utf8"
+  );
+
+  const child = spawn(process.execPath, [path.join(pluginRoot, "dist", "server.mjs"), `--data-dir=${dataDir}`], {
+    stdio: ["pipe", "pipe", "pipe"],
+    env: { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome, ANTIGRAVITY_WORKSPACE: wsDir },
+  });
+  let buf = "";
+  const pending = new Map();
+  let nextId = 1;
+  child.stdout.setEncoding("utf8");
+  child.stdout.on("data", (chunk) => {
+    buf += chunk;
+    const lines = buf.split("\n");
+    buf = lines.pop() || "";
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      const msg = JSON.parse(line);
+      if (msg.id && pending.has(msg.id)) {
+        pending.get(msg.id)(msg);
+        pending.delete(msg.id);
+      }
+    }
+  });
+  const rpc = (method, params = {}) =>
+    new Promise((resolve, reject) => {
+      const id = nextId++;
+      const timer = setTimeout(() => reject(new Error(`RPC timeout: ${method} ${params?.name || ""}`)), 8000);
+      pending.set(id, (msg) => {
+        clearTimeout(timer);
+        resolve(msg);
+      });
+      child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+    });
+  const callTool = async (name, args = {}) => {
+    const res = await rpc("tools/call", { name, arguments: args });
+    assert.ok(!res.error, `${name} RPC error: ${JSON.stringify(res.error)}`);
+    assert.ok(!res.result?.isError, `${name} returned isError: ${JSON.stringify(res.result)}`);
+    return res.result?.structuredContent;
+  };
+
+  try {
+    await rpc("initialize", {
+      protocolVersion: "2024-11-05",
+      capabilities: {},
+      clientInfo: { name: "full-coverage-test", version: "1.0.0" },
+    });
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+
+    const detected = await callTool("dock_detect_workspace");
+    assert.equal(detected.ok, true);
+
+    const state0 = await callTool("dock_get_state", { workspace: wsDir, forceRefresh: true });
+    assert.equal(state0.state.workspace, path.resolve(wsDir));
+
+    const addedLib = await callTool("dock_manage_libraries", {
+      action: "add",
+      name: "Sandbox Lib",
+      libPath: libDir,
+    });
+    const libEntry = addedLib.libraries.find((l) => path.resolve(l.path) === path.resolve(libDir));
+    assert.ok(libEntry, "Expected sandbox library to be registered");
+
+    const modelSearch = await callTool("search_library_skills", { query: "alpha", workspace: wsDir });
+    assert.ok(modelSearch.items.some((i) => i.dirName === "alpha-skill"));
+
+    const uiSearch = await callTool("dock_search_library", { query: "beta", workspace: wsDir, forceRefresh: true });
+    assert.ok(uiSearch.catalog.items.some((i) => i.dirName === "beta-skill"));
+
+    const tagsRes = await callTool("dock_set_skill_tags", { skillName: "alpha-skill", tags: ["測試標籤"] });
+    assert.ok(tagsRes.state);
+
+    const mixerRes = await callTool("dock_prepare_skill_mixer", { mode: "all" });
+    assert.equal(mixerRes.ok, true);
+
+    await callTool("dock_enable_skill", { workspace: wsDir, skillName: "alpha-skill", libraryId: libEntry.id });
+    assert.equal(fs.existsSync(path.join(wsDir, ".agents", "skills", "alpha-skill", "SKILL.md")), true);
+
+    await callTool("dock_enable_skills_batch", {
+      workspace: wsDir,
+      items: [{ skillName: "beta-skill", libraryId: libEntry.id }],
+    });
+    assert.equal(fs.existsSync(path.join(wsDir, ".agents", "skills", "beta-skill", "SKILL.md")), true);
+
+    const auditRes = await callTool("dock_audit_workspace", { workspace: wsDir });
+    assert.equal(auditRes.ok, true);
+
+    // Modify workspace copy to exercise diff, pending changes, sync, and decision tools
+    fs.appendFileSync(path.join(wsDir, ".agents", "skills", "alpha-skill", "SKILL.md"), "\nUpdated in sandbox.\n");
+    const diffRes = await callTool("dock_diff_skill", { workspace: wsDir, skillName: "alpha-skill" });
+    assert.equal(diffRes.ok, true);
+    assert.equal(diffRes.diff.hasDifferences, true);
+    assert.ok(diffRes.diff.changesCount >= 1);
+
+    const pendingRes = await callTool("dock_get_pending_changes", { workspace: wsDir });
+    assert.equal(pendingRes.ok, true);
+
+    await callTool("dock_sync_to_library", {
+      workspace: wsDir,
+      skillName: "alpha-skill",
+      targetLibraryId: libEntry.id,
+      removeFromWorkspace: false,
+    });
+    assert.ok(fs.readFileSync(path.join(libDir, "alpha-skill", "SKILL.md"), "utf8").includes("Updated in sandbox."));
+
+    fs.appendFileSync(path.join(wsDir, ".agents", "skills", "beta-skill", "SKILL.md"), "\nKeep locally.\n");
+    await callTool("dock_apply_change_decisions", {
+      workspace: wsDir,
+      decisions: [{ kind: "skill", name: "beta-skill", action: "keep_project" }],
+    });
+
+    const alphaSkillPath = path.join(wsDir, ".agents", "skills", "alpha-skill");
+    const toggleOff = await callTool("dock_toggle_item", {
+      workspace: wsDir,
+      kind: "skill",
+      scope: "workspace",
+      dirName: "alpha-skill",
+      itemPath: alphaSkillPath,
+      enable: false,
+    });
+    const disabledAlpha = toggleOff.state.activeSkills.find((s) => s.dirName === "alpha-skill");
+    assert.equal(disabledAlpha?.enabled, false);
+    await callTool("dock_toggle_item", {
+      workspace: wsDir,
+      kind: "skill",
+      scope: "workspace",
+      toggleId: disabledAlpha.toggleId,
+      enable: true,
+    });
+    assert.equal(fs.existsSync(path.join(alphaSkillPath, "SKILL.md")), true);
+
+    await callTool("dock_disable_skill", { workspace: wsDir, skillName: "alpha-skill", force: true });
+    assert.equal(fs.existsSync(path.join(wsDir, ".agents", "skills", "alpha-skill")), false);
+
+    await callTool("dock_batch_cleanup", {
+      workspace: wsDir,
+      decisions: [{ skillName: "beta-skill", action: "delete_only" }],
+    });
+    assert.equal(fs.existsSync(path.join(wsDir, ".agents", "skills", "beta-skill")), false);
+
+    await callTool("dock_mount_workspace_plugin", { workspace: wsDir, pluginDir: "demo-plug" });
+    assert.equal(fs.existsSync(path.join(wsDir, ".agents", "plugins", "demo-plug", "plugin.json")), true);
+    await callTool("dock_unmount_workspace_plugin", { workspace: wsDir, pluginDir: "demo-plug" });
+    assert.equal(fs.existsSync(path.join(wsDir, ".agents", "plugins", "demo-plug")), false);
+
+    await callTool("dock_add_mcp_library", {
+      workspace: wsDir,
+      jsonText: JSON.stringify({ mcpServers: { "demo-lib-mcp": { command: "node", args: ["-v"] } } }),
+    });
+    await callTool("dock_mount_mcp", { workspace: wsDir, serverName: "demo-lib-mcp", sourceType: "library" });
+    await callTool("dock_unmount_mcp", { workspace: wsDir, serverName: "demo-lib-mcp" });
+    await callTool("dock_remove_mcp_library", { workspace: wsDir, serverName: "demo-lib-mcp" });
+
+    await callTool("dock_move_global_mcp_to_library", {
+      workspace: wsDir,
+      serverName: "global-demo-mcp",
+      mountInWorkspace: false,
+    });
+
+    const themeRes = await callTool("dock_set_theme", { theme: "dark" });
+    assert.equal(themeRes.themePreference, "dark");
+
+    const localeRes = await callTool("dock_set_locale", { locale: "zh-TW" });
+    assert.equal(localeRes.locale, "zh-TW");
+
+    await callTool("dock_manage_libraries", { action: "remove", id: libEntry.id });
+  } finally {
+    child.kill();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
