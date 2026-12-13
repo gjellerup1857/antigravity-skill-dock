@@ -9,6 +9,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import crypto from "node:crypto";
 import { SkillDockManager } from "./core.mjs";
 
 async function main() {
@@ -37,10 +38,16 @@ async function main() {
     path.join(os.homedir(), ".gemini", "antigravity", "plugin_data", "skill-dock");
 
   // Persist current session workspace for Skill Dock auto-detection
+  let tmp = "";
   try {
-    fs.mkdirSync(dataDir, { recursive: true });
+    fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    if (process.platform !== "win32") {
+      try {
+        fs.chmodSync(dataDir, 0o700);
+      } catch {}
+    }
     const target = path.join(dataDir, "active-workspace.json");
-    const tmp = `${target}.tmp-${process.pid}`;
+    tmp = path.join(dataDir, `.active-workspace.json.tmp-${process.pid}-${crypto.randomBytes(4).toString("hex")}`);
     fs.writeFileSync(
       tmp,
       JSON.stringify(
@@ -53,10 +60,18 @@ async function main() {
         null,
         2
       ) + "\n",
-      "utf8"
+      { encoding: "utf8", mode: 0o600 }
     );
+    if (process.platform !== "win32") {
+      try {
+        fs.chmodSync(tmp, 0o600);
+      } catch {}
+    }
     fs.renameSync(tmp, target);
   } catch {
+    try {
+      if (tmp && fs.existsSync(tmp)) fs.unlinkSync(tmp);
+    } catch {}
     // Non-fatal
   }
 

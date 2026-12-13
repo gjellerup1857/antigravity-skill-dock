@@ -29,6 +29,32 @@ const DISABLED_DIRNAME = ".skill-dock-disabled";
 const DISABLED_MANIFEST = "manifest.json";
 const IGNORED_NAMES = new Set([META_FILENAME, ".DS_Store", "Thumbs.db", ".git", "node_modules"]);
 
+const WINDOWS_BATCH_META_RE = /[&|^%<>!"\r\n]/;
+
+/**
+ * Validate a Windows .cmd/.bat executable path before passing it to `cmd.exe /c`.
+ * Pure helper exported for cross-platform unit verification (DT-03).
+ */
+export function assertSafeWindowsBatchBinary(binPath) {
+  const s = String(binPath || "").trim();
+  if (!s) {
+    throw new Error("Security block: empty Windows batch binary path.");
+  }
+  if (WINDOWS_BATCH_META_RE.test(s)) {
+    throw new Error(`Security block: unsafe cmd.exe metacharacters in binary path "${s}".`);
+  }
+  return s;
+}
+
+function ensureDirMode(dir, dirMode = null) {
+  fs.mkdirSync(dir, dirMode ? { recursive: true, mode: dirMode } : { recursive: true });
+  if (dirMode && process.platform !== "win32") {
+    try {
+      fs.chmodSync(dir, dirMode);
+    } catch {}
+  }
+}
+
 function resolveAgyBinary() {
   const home = os.homedir();
   const isWin = process.platform === "win32";
@@ -96,6 +122,58 @@ export function assertPathInside(candidate, rootDir) {
   return resolvedCand;
 }
 
+export function assertPathInsideOrEqual(candidate, rootDir) {
+  const resolvedRoot = fs.existsSync(rootDir) ? fs.realpathSync(rootDir) : path.resolve(rootDir);
+  const resolvedCand = fs.existsSync(candidate)
+    ? fs.realpathSync(candidate)
+    : path.resolve(resolvedRoot, path.relative(path.resolve(rootDir), path.resolve(candidate)));
+  const rel = path.relative(resolvedRoot, resolvedCand);
+  if (rel.startsWith("..") || path.isAbsolute(rel)) {
+    throw new Error(`Security block: path "${candidate}" escapes root "${rootDir}"`);
+  }
+  return resolvedCand;
+}
+
+/**
+ * Safely resolve a `storedRel` entry from a disabled manifest inside `rootDir`.
+ * Blocks relative traversal, absolute paths, and symlink escapes (both leaf and parent).
+ */
+export function resolveSafeManifestStoredPath(rootDir, storedRel, { requireExists = false } = {}) {
+  if (typeof storedRel !== "string" || !storedRel.trim()) {
+    throw new Error(`Security block: invalid manifest storedRel ${JSON.stringify(storedRel)}`);
+  }
+  if (path.isAbsolute(storedRel)) {
+    throw new Error(`Security block: absolute storedRel "${storedRel}" is not allowed`);
+  }
+  const logicalRoot = path.resolve(rootDir);
+  const candidate = path.resolve(logicalRoot, storedRel);
+  const logicalRel = path.relative(logicalRoot, candidate);
+  if (!logicalRel || logicalRel.startsWith("..") || path.isAbsolute(logicalRel)) {
+    throw new Error(`Security block: manifest path "${storedRel}" escapes "${rootDir}"`);
+  }
+  let lstat = null;
+  try {
+    lstat = fs.lstatSync(candidate);
+  } catch {
+    lstat = null;
+  }
+  if (!lstat) {
+    if (requireExists) return null;
+    return candidate;
+  }
+  if (lstat.isSymbolicLink()) {
+    throw new Error(`Security block: refusing symlink entry "${candidate}" in disabled stash`);
+  }
+  return assertPathInside(candidate, rootDir);
+}
+
+function safeRemoveManifestBackup(rootDir, storedRel) {
+  const safeAbs = resolveSafeManifestStoredPath(rootDir, storedRel, { requireExists: true });
+  if (!safeAbs) return false;
+  fs.rmSync(safeAbs, { recursive: true, force: true });
+  return true;
+}
+
 export function assertDirectChildOfRoot(childPath, rootDir) {
   const resolvedRoot = fs.realpathSync(rootDir);
   const parentReal = fs.realpathSync(path.dirname(childPath));
@@ -149,32 +227,60 @@ export function toManagedMcpPluginDir(serverName, sourcePluginDir = "") {
   return assertSafeSkillName(dir);
 }
 
+export function toDisambiguatedMcpPluginDir(serverName, sourcePluginDir = "") {
+  const base = toManagedMcpPluginDir(serverName, sourcePluginDir);
+  const hash8 = crypto
+    .createHash("sha256")
+    .update(`${String(sourcePluginDir || "")}\0${String(serverName || "")}`)
+    .digest("hex")
+    .slice(0, 8);
+  const trimmedBase = base.length > 118 ? base.slice(0, 118).replace(/-+$/g, "") : base;
+  return assertSafeSkillName(`${trimmedBase}-${hash8}`);
+}
+
+const PLUGIN_ROOT_VAR_RE = /\$\{(?:PLUGIN_ROOT|CLAUDE_PLUGIN_ROOT|AGY_PLUGIN_ROOT)\}/g;
+
 /**
  * Resolve plugin-relative placeholders (${PLUGIN_ROOT}, ${CLAUDE_PLUGIN_ROOT}, ${AGY_PLUGIN_ROOT})
  * and relative file paths (e.g. "mcp/dist/index.js") against the original plugin directory so a
  * standalone project-scoped sd-mcp-* wrapper can still launch scripts living inside the source plugin.
+ * Strictly blocks traversal outside `origPluginDir` (both via relative paths and placeholder expansion),
+ * while allowing `cwd: "."` / `"./"` equal to `origPluginDir`.
  */
 export function resolvePluginRelativeMcpConfig(cfg, origPluginDir) {
   const copy = JSON.parse(JSON.stringify(cfg || {}));
   if (!origPluginDir) return copy;
   const root = path.resolve(origPluginDir);
+  const hasRootVar = (val) => typeof val === "string" && /\$\{(?:PLUGIN_ROOT|CLAUDE_PLUGIN_ROOT|AGY_PLUGIN_ROOT)\}/.test(val);
   const replaceVars = (val) =>
-    typeof val === "string"
-      ? val.replace(/\$\{(?:PLUGIN_ROOT|CLAUDE_PLUGIN_ROOT|AGY_PLUGIN_ROOT)\}/g, root)
-      : val;
+    typeof val === "string" ? val.replace(PLUGIN_ROOT_VAR_RE, root) : val;
+  const assertContained = (cand, { allowEqualRoot = false } = {}) =>
+    allowEqualRoot ? assertPathInsideOrEqual(cand, root) : assertPathInside(cand, root);
 
   if (typeof copy.command === "string") {
+    const hadVar = hasRootVar(copy.command);
     let cmd = replaceVars(copy.command);
-    if (!path.isAbsolute(cmd) && (cmd.includes("/") || cmd.includes("\\"))) {
-      const cand = path.join(root, cmd);
+    if (hadVar) {
+      const normalized = path.resolve(cmd);
+      assertContained(normalized, { allowEqualRoot: false });
+      cmd = normalized;
+    } else if (!path.isAbsolute(cmd) && (cmd.includes("/") || cmd.includes("\\"))) {
+      const cand = path.resolve(root, cmd);
+      assertContained(cand, { allowEqualRoot: false });
       if (fs.existsSync(cand)) cmd = cand;
     }
     copy.command = cmd;
   }
   if (typeof copy.cwd === "string") {
+    const hadVar = hasRootVar(copy.cwd);
     let cwd = replaceVars(copy.cwd);
-    if (!path.isAbsolute(cwd)) {
-      const cand = path.join(root, cwd);
+    if (hadVar) {
+      const normalized = path.resolve(cwd);
+      assertContained(normalized, { allowEqualRoot: true });
+      cwd = normalized;
+    } else if (cwd.trim() && !path.isAbsolute(cwd)) {
+      const cand = path.resolve(root, cwd);
+      assertContained(cand, { allowEqualRoot: true });
       if (fs.existsSync(cand)) cwd = cand;
     }
     copy.cwd = cwd;
@@ -182,9 +288,25 @@ export function resolvePluginRelativeMcpConfig(cfg, origPluginDir) {
   if (Array.isArray(copy.args)) {
     copy.args = copy.args.map((raw) => {
       if (typeof raw !== "string") return raw;
+      const hadVar = hasRootVar(raw);
       let a = replaceVars(raw);
-      if (!a.startsWith("-") && !a.includes("://") && !path.isAbsolute(a) && (a.includes("/") || a.includes("\\"))) {
-        const cand = path.join(root, a);
+      if (hadVar) {
+        // Check whole-value paths or `--flag=<path>` expansions against root boundary
+        const eqIdx = a.startsWith("-") ? a.indexOf("=") : -1;
+        const pathPart = eqIdx > 0 ? a.slice(eqIdx + 1) : a;
+        if (path.isAbsolute(pathPart)) {
+          const normalized = path.resolve(pathPart);
+          assertContained(normalized, { allowEqualRoot: true });
+          a = eqIdx > 0 ? `${a.slice(0, eqIdx + 1)}${normalized}` : normalized;
+        }
+      } else if (
+        !a.startsWith("-") &&
+        !a.includes("://") &&
+        !path.isAbsolute(a) &&
+        (a.includes("/") || a.includes("\\"))
+      ) {
+        const cand = path.resolve(root, a);
+        assertContained(cand, { allowEqualRoot: true });
         if (fs.existsSync(cand)) a = cand;
       }
       return a;
@@ -192,7 +314,14 @@ export function resolvePluginRelativeMcpConfig(cfg, origPluginDir) {
   }
   if (copy.env && typeof copy.env === "object" && !Array.isArray(copy.env)) {
     for (const [k, v] of Object.entries(copy.env)) {
-      if (typeof v === "string") copy.env[k] = replaceVars(v);
+      if (typeof v === "string") {
+        const hadVar = hasRootVar(v);
+        const nextVal = replaceVars(v);
+        if (hadVar && !nextVal.includes(path.delimiter) && path.isAbsolute(nextVal)) {
+          assertContained(path.resolve(nextVal), { allowEqualRoot: true });
+        }
+        copy.env[k] = nextVal;
+      }
     }
   }
   return copy;
@@ -751,23 +880,141 @@ export class SkillDockManager {
     this._libraryCacheAt = 0;
   }
 
-  _readJsonObject(filePath, fallback = {}) {
+  _readJsonStrict(filePath) {
+    let rawText;
     try {
-      if (fs.existsSync(filePath)) {
-        const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
-        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+      rawText = fs.readFileSync(filePath, "utf8");
+    } catch (err) {
+      if (err && err.code === "ENOENT") {
+        return { status: "missing", data: null, rawText: null, error: null, errorCode: "ENOENT" };
       }
-    } catch {
-      // ignore corrupted or unreadable json
+      return {
+        status: "unreadable",
+        data: null,
+        rawText: null,
+        error: err?.message || String(err),
+        errorCode: err?.code || "READ_ERROR",
+      };
     }
+    try {
+      const parsed = JSON.parse(rawText);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return {
+          status: "corrupted",
+          data: null,
+          rawText,
+          error: "JSON root must be a plain object",
+          errorCode: "INVALID_SHAPE",
+        };
+      }
+      return { status: "ok", data: parsed, rawText, error: null, errorCode: null };
+    } catch (err) {
+      return {
+        status: "corrupted",
+        data: null,
+        rawText,
+        error: err?.message || "Invalid JSON",
+        errorCode: "SYNTAX_ERROR",
+      };
+    }
+  }
+
+  _backupCorruptedFile(filePath, rawText, reason = "corrupted") {
+    if (typeof rawText !== "string") return "";
+    try {
+      ensureDirMode(this.dataDir, 0o700);
+      const backupsDir = path.join(this.dataDir, "backups");
+      ensureDirMode(backupsDir, 0o700);
+      const base = path.basename(filePath).replace(/[^a-z0-9._-]/gi, "_");
+      const hash8 = crypto.createHash("sha256").update(rawText).digest("hex").slice(0, 8);
+      const backupPath = path.join(backupsDir, `${base}.${reason}.${hash8}.bak`);
+      if (!fs.existsSync(backupPath)) {
+        const tmp = path.join(
+          backupsDir,
+          `.${path.basename(backupPath)}.tmp-${process.pid}-${crypto.randomBytes(4).toString("hex")}`
+        );
+        try {
+          fs.writeFileSync(tmp, rawText, { encoding: "utf8", mode: 0o600 });
+          if (process.platform !== "win32") {
+            try {
+              fs.chmodSync(tmp, 0o600);
+            } catch {}
+          }
+          fs.renameSync(tmp, backupPath);
+        } catch (err) {
+          try {
+            if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+          } catch {}
+          throw err;
+        }
+      } else if (process.platform !== "win32") {
+        try {
+          fs.chmodSync(backupPath, 0o600);
+        } catch {}
+      }
+      // Retain most recent 20 backups
+      try {
+        const files = fs
+          .readdirSync(backupsDir)
+          .filter((f) => f.endsWith(".bak"))
+          .map((f) => {
+            const p = path.join(backupsDir, f);
+            return { p, mtime: fs.statSync(p).mtimeMs };
+          })
+          .sort((a, b) => b.mtime - a.mtime);
+        for (const old of files.slice(20)) {
+          try {
+            fs.unlinkSync(old.p);
+          } catch {}
+        }
+      } catch {}
+      return backupPath;
+    } catch {
+      return "";
+    }
+  }
+
+  _readJsonForMutation(filePath, fallback = {}, label = "JSON config") {
+    const res = this._readJsonStrict(filePath);
+    if (res.status === "ok") return res.data;
+    if (res.status === "missing") return JSON.parse(JSON.stringify(fallback));
+    if (res.status === "unreadable") {
+      throw new Error(`無法讀取 ${label}「${filePath}」（${res.errorCode}：${res.error}），為防資料遺失已拒絕覆寫。`);
+    }
+    const backupPath = this._backupCorruptedFile(filePath, res.rawText, "corrupted");
+    throw new Error(
+      `${label}「${filePath}」JSON 損壞（${res.error}），已保留原檔禁止覆寫${backupPath ? `（備份於 ${backupPath}）` : ""}。`
+    );
+  }
+
+  _readJsonObject(filePath, fallback = {}) {
+    const res = this._readJsonStrict(filePath);
+    if (res.status === "ok") return res.data;
     return JSON.parse(JSON.stringify(fallback));
   }
 
-  _writeJsonAtomic(filePath, obj) {
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    fs.writeFileSync(tmp, JSON.stringify(obj, null, 2) + "\n", "utf8");
-    fs.renameSync(tmp, filePath);
+  _writeJsonAtomic(filePath, obj, { mode = null, dirMode = null } = {}) {
+    const dir = path.dirname(filePath);
+    ensureDirMode(dir, dirMode);
+    const tmp = path.join(
+      dir,
+      `.${path.basename(filePath)}.tmp-${process.pid}-${crypto.randomBytes(4).toString("hex")}`
+    );
+    try {
+      const text = JSON.stringify(obj, null, 2) + "\n";
+      fs.writeFileSync(tmp, text, mode ? { encoding: "utf8", mode } : "utf8");
+      if (mode && process.platform !== "win32") {
+        try {
+          fs.chmodSync(tmp, mode);
+        } catch {}
+      }
+      fs.renameSync(tmp, filePath);
+    } catch (err) {
+      try {
+        if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+      } catch {}
+      throw err;
+    }
   }
 
   readHookActiveWorkspace() {
@@ -880,29 +1127,34 @@ export class SkillDockManager {
   }
 
   _loadSettings() {
-    try {
-      if (fs.existsSync(this.settingsPath)) {
-        const parsed = JSON.parse(fs.readFileSync(this.settingsPath, "utf8"));
-        if (parsed && Array.isArray(parsed.libraries)) {
-          return {
-            ...getDefaultSettings(),
-            ...parsed,
-          };
-        }
-      }
-    } catch {
-      // Fallback to defaults if corrupted
+    const res = this._readJsonStrict(this.settingsPath);
+    if (res.status === "ok" && Array.isArray(res.data.libraries)) {
+      return {
+        ...getDefaultSettings(),
+        ...res.data,
+      };
     }
     const defaults = getDefaultSettings();
-    this._saveSettings(defaults);
+    if (res.status === "missing") {
+      try {
+        this._saveSettings(defaults);
+      } catch {
+        // Non-fatal if dataDir is read-only
+      }
+      return defaults;
+    }
+    if (res.status === "corrupted") {
+      this._backupCorruptedFile(this.settingsPath, res.rawText, "settings");
+    } else if (res.status === "ok") {
+      // Valid JSON but unexpected shape: backup without clobbering disk
+      this._backupCorruptedFile(this.settingsPath, res.rawText, "settings_shape");
+    }
+    // Never overwrite unreadable or corrupted settings on disk; fall back in memory only
     return defaults;
   }
 
   _saveSettings(settings = this.settings) {
-    fs.mkdirSync(this.dataDir, { recursive: true });
-    const tmp = `${this.settingsPath}.tmp-${process.pid}-${Date.now()}`;
-    fs.writeFileSync(tmp, JSON.stringify(settings, null, 2) + "\n", "utf8");
-    fs.renameSync(tmp, this.settingsPath);
+    this._writeJsonAtomic(this.settingsPath, settings, { mode: 0o600, dirMode: 0o700 });
   }
 
   _pickInitialWorkspace() {
@@ -1368,7 +1620,13 @@ export class SkillDockManager {
     const manifest = this._readDisabledManifest(wsDisabledRoot);
     for (const [id, rec] of Object.entries(manifest.items || {})) {
       if (rec?.kind !== "skill") continue;
-      const storedAbs = path.join(wsDisabledRoot, rec.storedRel);
+      let storedAbs;
+      try {
+        storedAbs = resolveSafeManifestStoredPath(wsDisabledRoot, rec.storedRel, { requireExists: true });
+      } catch {
+        continue;
+      }
+      if (!storedAbs) continue;
       const skillMd = path.join(storedAbs, "SKILL.md");
       if (!fs.existsSync(skillMd)) continue;
       const info = parseSkillFrontmatter(skillMd);
@@ -1474,8 +1732,13 @@ export class SkillDockManager {
     const manifest = this._readDisabledManifest(wsDisabledRoot);
     for (const [id, rec] of Object.entries(manifest.items || {})) {
       if (rec?.kind !== "rule") continue;
-      const storedAbs = path.join(wsDisabledRoot, rec.storedRel);
-      if (!fs.existsSync(storedAbs)) continue;
+      let storedAbs;
+      try {
+        storedAbs = resolveSafeManifestStoredPath(wsDisabledRoot, rec.storedRel, { requireExists: true });
+      } catch {
+        continue;
+      }
+      if (!storedAbs) continue;
       try {
         const st = fs.statSync(storedAbs);
         const text = fs.readFileSync(storedAbs, "utf8");
@@ -1596,8 +1859,13 @@ export class SkillDockManager {
     const manifest = this._readDisabledManifest(wsDisabledRoot);
     for (const [id, rec] of Object.entries(manifest.items || {})) {
       if (rec?.kind !== "agent") continue;
-      const storedAbs = path.join(wsDisabledRoot, rec.storedRel);
-      if (!fs.existsSync(storedAbs)) continue;
+      let storedAbs;
+      try {
+        storedAbs = resolveSafeManifestStoredPath(wsDisabledRoot, rec.storedRel, { requireExists: true });
+      } catch {
+        continue;
+      }
+      if (!storedAbs) continue;
       try {
         const text = fs.readFileSync(storedAbs, "utf8");
         const st = fs.statSync(storedAbs);
@@ -2067,8 +2335,13 @@ export class SkillDockManager {
     // 4b. Append global personal items temporarily disabled via switch
     const globalDisabledManifest = this._readDisabledManifest(this.disabledGlobalDir);
     for (const [id, rec] of Object.entries(globalDisabledManifest.items || {})) {
-      const storedAbs = path.join(this.disabledGlobalDir, rec.storedRel);
-      if (!fs.existsSync(storedAbs)) continue;
+      let storedAbs;
+      try {
+        storedAbs = resolveSafeManifestStoredPath(this.disabledGlobalDir, rec.storedRel, { requireExists: true });
+      } catch {
+        continue;
+      }
+      if (!storedAbs) continue;
       if (rec.kind === "skill") {
         addGlobalSkill(storedAbs, {
           sourceKind: rec.sourceKind || "global-dir",
@@ -2674,25 +2947,34 @@ export class SkillDockManager {
     return { ok: true, workspace: ws, processed: results.length, results };
   }
 
-  _readDisabledManifest(rootDir) {
+  _readDisabledManifest(rootDir, { strict = false } = {}) {
     const mp = path.join(rootDir, DISABLED_MANIFEST);
-    try {
-      if (fs.existsSync(mp)) {
-        const parsed = JSON.parse(fs.readFileSync(mp, "utf8"));
-        if (parsed && typeof parsed.items === "object") return parsed;
+    const res = this._readJsonStrict(mp);
+    if (res.status === "ok" && res.data && typeof res.data.items === "object" && !Array.isArray(res.data.items)) {
+      return res.data;
+    }
+    if (res.status === "missing") {
+      return { version: 1, items: {} };
+    }
+    if (strict) {
+      if (res.status === "unreadable") {
+        throw new Error(`無法讀取停用清單「${mp}」（${res.errorCode}：${res.error}），為防既有停用項目成為孤兒已拒絕覆寫。`);
       }
-    } catch {
-      // ignore corrupted manifest
+      const backupPath = this._backupCorruptedFile(mp, res.rawText, "manifest");
+      throw new Error(
+        `停用清單「${mp}」JSON 損壞或格式異常，已保留原檔禁止覆寫${backupPath ? `（備份於 ${backupPath}）` : ""}。`
+      );
     }
     return { version: 1, items: {} };
   }
 
   _writeDisabledManifest(rootDir, manifest) {
-    fs.mkdirSync(rootDir, { recursive: true });
     const mp = path.join(rootDir, DISABLED_MANIFEST);
-    const tmp = `${mp}.tmp-${process.pid}-${Date.now()}`;
-    fs.writeFileSync(tmp, JSON.stringify(manifest, null, 2) + "\n", "utf8");
-    fs.renameSync(tmp, mp);
+    const isGlobalDisabled = path.resolve(rootDir) === path.resolve(this.disabledGlobalDir);
+    this._writeJsonAtomic(mp, manifest, {
+      mode: 0o600,
+      dirMode: isGlobalDisabled ? 0o700 : null,
+    });
   }
 
   _safeMovePath(src, dest) {
@@ -2772,6 +3054,10 @@ export class SkillDockManager {
     const cmd = enable ? "enable" : "disable";
     try {
       if (process.platform === "win32" && /\.(cmd|bat)$/i.test(bin)) {
+        assertSafeWindowsBatchBinary(bin);
+        if (!fs.existsSync(bin)) {
+          throw new Error(`Security block: Windows batch binary does not exist at "${bin}".`);
+        }
         execFileSync(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", bin, "plugin", cmd, safePlugin], {
           encoding: "utf8",
           stdio: ["ignore", "pipe", "pipe"],
@@ -2818,7 +3104,7 @@ export class SkillDockManager {
       const safePlugin = assertSafeSkillName(pluginDir || String(toggleId).replace(/^ws:plugin:/, ""));
       const wsPluginsRoot = path.join(ws, ".agents", "plugins");
       const disabledRoot = path.join(ws, ".agents", DISABLED_DIRNAME);
-      const manifest = this._readDisabledManifest(disabledRoot);
+      const manifest = this._readDisabledManifest(disabledRoot, { strict: true });
       const id = `ws:plugin:${safePlugin}`;
 
       if (!wantEnable) {
@@ -2828,9 +3114,8 @@ export class SkillDockManager {
           throw new Error(`找不到要停用的專案外掛：${safePlugin}`);
         }
         const storedRel = path.join("plugins", safePlugin);
-        const storedAbs = path.join(disabledRoot, storedRel);
-        assertPathInside(storedAbs, disabledRoot);
-        if (fs.existsSync(storedAbs)) fs.rmSync(storedAbs, { recursive: true, force: true });
+        const storedAbs = resolveSafeManifestStoredPath(disabledRoot, storedRel);
+        safeRemoveManifestBackup(disabledRoot, storedRel);
         this._safeMovePath(activeDir, storedAbs);
         manifest.items[id] = {
           id,
@@ -2848,9 +3133,8 @@ export class SkillDockManager {
         if (!rec) {
           throw new Error(`找不到已停用的專案外掛紀錄：${safePlugin}`);
         }
-        const storedAbs = path.join(disabledRoot, rec.storedRel);
+        const storedAbs = resolveSafeManifestStoredPath(disabledRoot, rec.storedRel);
         const activeDir = path.join(wsPluginsRoot, safePlugin);
-        assertPathInside(storedAbs, disabledRoot);
         assertPathInside(activeDir, wsPluginsRoot);
         if (!fs.existsSync(storedAbs)) {
           delete manifest.items[id];
@@ -2871,11 +3155,15 @@ export class SkillDockManager {
     if (sourceKind === "global-mcp" || String(toggleId).startsWith("global:mcp:")) {
       const serverName = assertSafeSkillName(dirName || String(toggleId).replace(/^global:mcp:/, ""));
       const globalMcpPath = path.join(this.geminiRoot, "config", "mcp_config.json");
-      const globalDoc = this._readJsonObject(globalMcpPath, { mcpServers: {} });
+      const globalDoc = this._readJsonForMutation(globalMcpPath, { mcpServers: {} }, "全域 MCP 設定");
       if (!globalDoc.mcpServers || typeof globalDoc.mcpServers !== "object" || Array.isArray(globalDoc.mcpServers)) {
         globalDoc.mcpServers = {};
       }
-      const disabledDoc = this._readJsonObject(this.disabledGlobalMcpPath, { mcpServers: {} });
+      const disabledDoc = this._readJsonForMutation(
+        this.disabledGlobalMcpPath,
+        { mcpServers: {} },
+        "全域已停用 MCP 暫存檔"
+      );
       if (!disabledDoc.mcpServers || typeof disabledDoc.mcpServers !== "object" || Array.isArray(disabledDoc.mcpServers)) {
         disabledDoc.mcpServers = {};
       }
@@ -2887,9 +3175,9 @@ export class SkillDockManager {
         const cfgCopy = JSON.parse(JSON.stringify(globalDoc.mcpServers[serverName]));
         // Save backup first before removing from live config so secrets/config are never lost on crash
         disabledDoc.mcpServers[serverName] = cfgCopy;
-        this._writeJsonAtomic(this.disabledGlobalMcpPath, disabledDoc);
+        this._writeJsonAtomic(this.disabledGlobalMcpPath, disabledDoc, { mode: 0o600, dirMode: 0o700 });
         delete globalDoc.mcpServers[serverName];
-        this._writeJsonAtomic(globalMcpPath, globalDoc);
+        this._writeJsonAtomic(globalMcpPath, globalDoc, { mode: 0o600 });
         return { ok: true, toggled: "global-mcp", serverName, enabled: false };
       } else {
         if (!Object.prototype.hasOwnProperty.call(disabledDoc.mcpServers, serverName)) {
@@ -2900,9 +3188,9 @@ export class SkillDockManager {
         }
         const cfgCopy = JSON.parse(JSON.stringify(disabledDoc.mcpServers[serverName]));
         globalDoc.mcpServers[serverName] = cfgCopy;
-        this._writeJsonAtomic(globalMcpPath, globalDoc);
+        this._writeJsonAtomic(globalMcpPath, globalDoc, { mode: 0o600 });
         delete disabledDoc.mcpServers[serverName];
-        this._writeJsonAtomic(this.disabledGlobalMcpPath, disabledDoc);
+        this._writeJsonAtomic(this.disabledGlobalMcpPath, disabledDoc, { mode: 0o600, dirMode: 0o700 });
         return { ok: true, toggled: "global-mcp", serverName, enabled: true };
       }
     }
@@ -2934,7 +3222,7 @@ export class SkillDockManager {
     if (scope === "workspace") {
       const ws = expandUserPath(workspace);
       const disabledRoot = path.join(ws, ".agents", DISABLED_DIRNAME);
-      const manifest = this._readDisabledManifest(disabledRoot);
+      const manifest = this._readDisabledManifest(disabledRoot, { strict: true });
 
       if (!wantEnable) {
         const targetAbs = expandUserPath(itemPath);
@@ -2946,8 +3234,7 @@ export class SkillDockManager {
         const hash8 = crypto.createHash("sha256").update(origRel).digest("hex").slice(0, 8);
         const base = path.basename(targetAbs);
         const storedRel = path.join(`${kind}s`, `${hash8}-${base}`);
-        const storedAbs = path.join(disabledRoot, storedRel);
-        assertPathInside(storedAbs, disabledRoot);
+        const storedAbs = resolveSafeManifestStoredPath(disabledRoot, storedRel);
         this._safeMovePath(targetAbs, storedAbs);
         const id = toggleId || `ws:${kind}:${origRel}`;
         manifest.items[id] = {
@@ -2966,9 +3253,8 @@ export class SkillDockManager {
         if (!rec) {
           throw new Error(`找不到已停用的專案項目紀錄：${toggleId}`);
         }
-        const storedAbs = path.join(disabledRoot, rec.storedRel);
+        const storedAbs = resolveSafeManifestStoredPath(disabledRoot, rec.storedRel);
         const origAbs = path.join(ws, rec.originalRelPath);
-        assertPathInside(storedAbs, disabledRoot);
         assertPathInside(origAbs, ws);
         if (!fs.existsSync(storedAbs)) {
           delete manifest.items[toggleId];
@@ -2988,7 +3274,7 @@ export class SkillDockManager {
     // 3. Global personal file/skill toggle (move to/from <dataDir>/disabled-global safely)
     if (scope === "global") {
       const disabledRoot = this.disabledGlobalDir;
-      const manifest = this._readDisabledManifest(disabledRoot);
+      const manifest = this._readDisabledManifest(disabledRoot, { strict: true });
 
       if (!wantEnable) {
         const targetAbs = expandUserPath(itemPath);
@@ -2999,8 +3285,7 @@ export class SkillDockManager {
         const hash8 = crypto.createHash("sha256").update(targetAbs).digest("hex").slice(0, 8);
         const base = path.basename(targetAbs);
         const storedRel = path.join(`${kind}s`, `${hash8}-${base}`);
-        const storedAbs = path.join(disabledRoot, storedRel);
-        assertPathInside(storedAbs, disabledRoot);
+        const storedAbs = resolveSafeManifestStoredPath(disabledRoot, storedRel);
         this._safeMovePath(targetAbs, storedAbs);
         const id = toggleId || `global:${kind}:${hash8}`;
         const home = os.homedir();
@@ -3020,9 +3305,8 @@ export class SkillDockManager {
         if (!rec) {
           throw new Error(`找不到已停用的全域項目紀錄：${toggleId}`);
         }
-        const storedAbs = path.join(disabledRoot, rec.storedRel);
+        const storedAbs = resolveSafeManifestStoredPath(disabledRoot, rec.storedRel);
         const origAbs = rec.originalPath;
-        assertPathInside(storedAbs, disabledRoot);
         this._assertAllowedGlobalPersonalPath(origAbs);
         if (!fs.existsSync(storedAbs)) {
           delete manifest.items[toggleId];
@@ -3597,8 +3881,13 @@ export class SkillDockManager {
     const manifest = this._readDisabledManifest(wsDisabledRoot);
     for (const rec of Object.values(manifest.items || {})) {
       if (rec?.kind !== "plugin" || !rec.dirName || seen.has(rec.dirName)) continue;
-      const storedAbs = path.join(wsDisabledRoot, rec.storedRel);
-      if (!fs.existsSync(storedAbs)) continue;
+      let storedAbs;
+      try {
+        storedAbs = resolveSafeManifestStoredPath(wsDisabledRoot, rec.storedRel, { requireExists: true });
+      } catch {
+        continue;
+      }
+      if (!storedAbs) continue;
       const item = this._inspectPluginDirectory(storedAbs, rec.dirName, { enabled: false, scope: "workspace", ws });
       if (item) results.push(item);
     }
@@ -3630,11 +3919,10 @@ export class SkillDockManager {
 
     // Clear stale disabled backup with same name if present
     const wsDisabledRoot = path.join(ws, ".agents", DISABLED_DIRNAME);
-    const manifest = this._readDisabledManifest(wsDisabledRoot);
+    const manifest = this._readDisabledManifest(wsDisabledRoot, { strict: true });
     const disId = `ws:plugin:${safeName}`;
     if (manifest.items[disId]) {
-      const oldBackup = path.join(wsDisabledRoot, manifest.items[disId].storedRel);
-      if (fs.existsSync(oldBackup)) fs.rmSync(oldBackup, { recursive: true, force: true });
+      safeRemoveManifestBackup(wsDisabledRoot, manifest.items[disId].storedRel);
       delete manifest.items[disId];
       this._writeDisabledManifest(wsDisabledRoot, manifest);
     }
@@ -3658,7 +3946,11 @@ export class SkillDockManager {
           }
         }
         if (mutated) {
-          fs.writeFileSync(mcpPath, JSON.stringify(parsed, null, 2) + "\n", "utf8");
+          this._writeJsonAtomic(mcpPath, parsed, { mode: 0o600 });
+        } else if (process.platform !== "win32") {
+          try {
+            fs.chmodSync(mcpPath, 0o600);
+          } catch {}
         }
       } catch {
         // leave mcp_config untouched if non-standard JSON
@@ -3689,14 +3981,10 @@ export class SkillDockManager {
 
     // Also remove from disabled stash if user unmounts a disabled project plugin
     const wsDisabledRoot = path.join(ws, ".agents", DISABLED_DIRNAME);
-    const manifest = this._readDisabledManifest(wsDisabledRoot);
+    const manifest = this._readDisabledManifest(wsDisabledRoot, { strict: true });
     const disId = `ws:plugin:${safeName}`;
     if (manifest.items[disId]) {
-      const storedAbs = path.join(wsDisabledRoot, manifest.items[disId].storedRel);
-      if (fs.existsSync(storedAbs)) {
-        assertPathInside(storedAbs, wsDisabledRoot);
-        fs.rmSync(storedAbs, { recursive: true, force: true });
-      }
+      safeRemoveManifestBackup(wsDisabledRoot, manifest.items[disId].storedRel);
       delete manifest.items[disId];
       this._writeDisabledManifest(wsDisabledRoot, manifest);
       removed = true;
@@ -3717,8 +4005,15 @@ export class SkillDockManager {
     const GENERIC_MCP_NAMES = /^(mcp|server|default|index)$/i;
 
     const findWorkspaceMount = (srvName, managedDir, sourcePluginDir = "") => {
+      const disambiguatedDir = toDisambiguatedMcpPluginDir(srvName, sourcePluginDir);
       const managedMatch = plugins.find(
-        (p) => p.dirName === managedDir && (p.mcpServers || []).includes(srvName)
+        (p) =>
+          (p.dirName === managedDir ||
+            p.dirName === disambiguatedDir ||
+            (p.dirName.startsWith(MCP_MANAGED_PREFIX) &&
+              (!GENERIC_MCP_NAMES.test(srvName) ||
+                (sourcePluginDir && p.dirName.toLowerCase().includes(sourcePluginDir.toLowerCase()))))) &&
+          (p.mcpServers || []).includes(srvName)
       );
       if (managedMatch) return { match: managedMatch, isManaged: true };
 
@@ -3995,7 +4290,7 @@ export class SkillDockManager {
    */
   addMcpsToLibrary({ jsonText }) {
     const incoming = parseMcpImportJson(jsonText);
-    const doc = this._readJsonObject(this.mcpLibraryPath, { mcpServers: {} });
+    const doc = this._readJsonForMutation(this.mcpLibraryPath, { mcpServers: {} }, "MCP 總庫");
     if (!doc.mcpServers || typeof doc.mcpServers !== "object" || Array.isArray(doc.mcpServers)) {
       doc.mcpServers = {};
     }
@@ -4009,7 +4304,7 @@ export class SkillDockManager {
       }
       doc.mcpServers[srvName] = srvCfg;
     }
-    this._writeJsonAtomic(this.mcpLibraryPath, doc);
+    this._writeJsonAtomic(this.mcpLibraryPath, doc, { mode: 0o600, dirMode: 0o700 });
     return {
       ok: true,
       added,
@@ -4025,13 +4320,83 @@ export class SkillDockManager {
    */
   removeMcpFromLibrary({ serverName }) {
     const safeName = assertSafeSkillName(serverName);
-    const doc = this._readJsonObject(this.mcpLibraryPath, { mcpServers: {} });
+    const doc = this._readJsonForMutation(this.mcpLibraryPath, { mcpServers: {} }, "MCP 總庫");
     if (!doc.mcpServers || !Object.prototype.hasOwnProperty.call(doc.mcpServers, safeName)) {
       throw new Error(`MCP 總庫中找不到伺服器：${safeName}`);
     }
     delete doc.mcpServers[safeName];
-    this._writeJsonAtomic(this.mcpLibraryPath, doc);
+    this._writeJsonAtomic(this.mcpLibraryPath, doc, { mode: 0o600, dirMode: 0o700 });
     return { ok: true, removed: true, serverName: safeName };
+  }
+
+  _readPluginMcpServerNames(pluginDirAbs) {
+    if (!pluginDirAbs || !fs.existsSync(pluginDirAbs)) return [];
+    for (const mf of ["mcp_config.json", ".mcp.json", "mcp.json"]) {
+      const mp = path.join(pluginDirAbs, mf);
+      if (!fs.existsSync(mp)) continue;
+      const res = this._readJsonStrict(mp);
+      if (res.status === "ok" && res.data?.mcpServers && typeof res.data.mcpServers === "object") {
+        return Object.keys(res.data.mcpServers);
+      }
+    }
+    return [];
+  }
+
+  _findManagedMcpMountsForServer(ws, serverName, sourcePluginDir = "") {
+    const destRoot = path.join(ws, ".agents", "plugins");
+    const wsDisabledRoot = path.join(ws, ".agents", DISABLED_DIRNAME);
+    const preferredOrder = [
+      toManagedMcpPluginDir(serverName, sourcePluginDir),
+      toDisambiguatedMcpPluginDir(serverName, sourcePluginDir),
+    ];
+    const matches = [];
+    const seen = new Set();
+
+    // 1. Scan active managed directories under .agents/plugins/sd-mcp-*
+    if (fs.existsSync(destRoot)) {
+      let entries = [];
+      try {
+        entries = fs.readdirSync(destRoot, { withFileTypes: true });
+      } catch {}
+      const names = entries
+        .filter((e) => e.isDirectory() && e.name.startsWith(MCP_MANAGED_PREFIX))
+        .map((e) => e.name)
+        .sort((a, b) => {
+          const ia = preferredOrder.indexOf(a);
+          const ib = preferredOrder.indexOf(b);
+          if (ia !== -1 || ib !== -1) return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+          return a.localeCompare(b);
+        });
+      for (const dirName of names) {
+        const dirAbs = path.join(destRoot, dirName);
+        const srvNames = this._readPluginMcpServerNames(dirAbs);
+        if (srvNames.includes(serverName)) {
+          seen.add(dirName);
+          matches.push({ pluginDir: dirName, active: true, dirAbs });
+        }
+      }
+    }
+
+    // 2. Scan disabled managed plugin backups under .agents/.skill-dock-disabled/
+    const manifest = this._readDisabledManifest(wsDisabledRoot);
+    for (const rec of Object.values(manifest.items || {})) {
+      if (rec?.kind !== "plugin" || !rec.dirName || !rec.dirName.startsWith(MCP_MANAGED_PREFIX)) continue;
+      if (seen.has(rec.dirName)) continue;
+      let storedAbs;
+      try {
+        storedAbs = resolveSafeManifestStoredPath(wsDisabledRoot, rec.storedRel, { requireExists: true });
+      } catch {
+        continue;
+      }
+      if (!storedAbs) continue;
+      const srvNames = this._readPluginMcpServerNames(storedAbs);
+      if (srvNames.includes(serverName)) {
+        seen.add(rec.dirName);
+        matches.push({ pluginDir: rec.dirName, active: false, dirAbs: storedAbs });
+      }
+    }
+
+    return matches;
   }
 
   /**
@@ -4050,9 +4415,47 @@ export class SkillDockManager {
       throw new Error(`找不到 MCP 伺服器設定：${safeName}`);
     }
 
-    const pluginDir = toManagedMcpPluginDir(safeName, resolved.sourcePluginDir);
     const destRoot = path.join(ws, ".agents", "plugins");
     fs.mkdirSync(destRoot, { recursive: true });
+    const wsDisabledRoot = path.join(ws, ".agents", DISABLED_DIRNAME);
+    const manifest = this._readDisabledManifest(wsDisabledRoot, { strict: true });
+
+    // Check if this exact serverName is already actively mounted (under either legacy or disambiguated dir)
+    const existingForServer = this._findManagedMcpMountsForServer(ws, safeName, resolved.sourcePluginDir);
+    const activeExisting = existingForServer.find((m) => m.active);
+    if (activeExisting) {
+      throw new Error(`此專案已掛載 MCP「${safeName}」（${activeExisting.pluginDir}）。`);
+    }
+
+    // Choose default `sd-mcp-<slug>` when uncontested (preserving 100% compatibility with existing
+    // uppercase/legacy projects), and switch to `sd-mcp-<slug>-<hash8>` if occupied by a different serverName
+    const basePluginDir = toManagedMcpPluginDir(safeName, resolved.sourcePluginDir);
+    const isOccupiedByOtherServer = (candidateDir) => {
+      const candActive = path.join(destRoot, candidateDir);
+      if (fs.existsSync(candActive)) {
+        const keys = this._readPluginMcpServerNames(candActive);
+        return !keys.includes(safeName);
+      }
+      const disRec = manifest.items[`ws:plugin:${candidateDir}`];
+      if (disRec) {
+        try {
+          const storedAbs = resolveSafeManifestStoredPath(wsDisabledRoot, disRec.storedRel, { requireExists: true });
+          if (storedAbs) {
+            const keys = this._readPluginMcpServerNames(storedAbs);
+            return keys.length > 0 && !keys.includes(safeName);
+          }
+        } catch {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    let pluginDir = basePluginDir;
+    if (isOccupiedByOtherServer(basePluginDir)) {
+      pluginDir = toDisambiguatedMcpPluginDir(safeName, resolved.sourcePluginDir);
+    }
+
     const destDir = path.join(destRoot, pluginDir);
     assertPathInside(destDir, destRoot);
 
@@ -4060,16 +4463,10 @@ export class SkillDockManager {
       throw new Error(`此專案已掛載 MCP「${safeName}」（${pluginDir}）。`);
     }
 
-    // Clear stale disabled backup with same managed plugin dir if present
-    const wsDisabledRoot = path.join(ws, ".agents", DISABLED_DIRNAME);
-    const manifest = this._readDisabledManifest(wsDisabledRoot);
+    // Clear stale disabled backup belonging to THIS exact serverName/pluginDir if present
     const disId = `ws:plugin:${pluginDir}`;
     if (manifest.items[disId]) {
-      const oldBackup = path.join(wsDisabledRoot, manifest.items[disId].storedRel);
-      if (fs.existsSync(oldBackup)) {
-        assertPathInside(oldBackup, wsDisabledRoot);
-        fs.rmSync(oldBackup, { recursive: true, force: true });
-      }
+      safeRemoveManifestBackup(wsDisabledRoot, manifest.items[disId].storedRel);
       delete manifest.items[disId];
       this._writeDisabledManifest(wsDisabledRoot, manifest);
     }
@@ -4097,11 +4494,17 @@ export class SkillDockManager {
       },
     };
 
-    const stageDir = path.join(destRoot, `.sd-mcp-stage-${process.pid}-${Date.now()}`);
+    const stageDir = path.join(destRoot, `.sd-mcp-stage-${process.pid}-${crypto.randomBytes(4).toString("hex")}`);
     try {
       fs.mkdirSync(stageDir, { recursive: true });
       fs.writeFileSync(path.join(stageDir, "plugin.json"), JSON.stringify(pluginMeta, null, 2) + "\n", "utf8");
-      fs.writeFileSync(path.join(stageDir, "mcp_config.json"), JSON.stringify(mcpConfig, null, 2) + "\n", "utf8");
+      const stageMcpPath = path.join(stageDir, "mcp_config.json");
+      fs.writeFileSync(stageMcpPath, JSON.stringify(mcpConfig, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
+      if (process.platform !== "win32") {
+        try {
+          fs.chmodSync(stageMcpPath, 0o600);
+        } catch {}
+      }
       fs.renameSync(stageDir, destDir);
     } finally {
       if (fs.existsSync(stageDir)) {
@@ -4122,18 +4525,54 @@ export class SkillDockManager {
 
   /**
    * Unmount a Skill-Dock-managed project MCP wrapper (.agents/plugins/sd-mcp-<slug>/) from the workspace.
+   * Always verifies the target wrapper actually owns `serverName` (across active & disabled states)
+   * so colliding slugs (e.g. `a.b` vs `a_b`) never remove each other.
    */
   unmountMcpFromWorkspace({ workspace = this.activeWorkspace, serverName, pluginDir = "", sourcePluginDir = "" }) {
     const ws = expandUserPath(workspace);
     const safeName = assertSafeSkillName(serverName);
+    const destRoot = path.join(ws, ".agents", "plugins");
+    const wsDisabledRoot = path.join(ws, ".agents", DISABLED_DIRNAME);
+
     let targetDir = "";
     if (pluginDir) {
       targetDir = assertSafeSkillName(pluginDir);
       if (!targetDir.startsWith(MCP_MANAGED_PREFIX)) {
         throw new Error(`Security block: refusing to unmount non-Skill-Dock MCP plugin "${targetDir}"`);
       }
+      // Verify ownership before removing when mcp_config.json exists in active or disabled stash
+      const activeAbs = path.join(destRoot, targetDir);
+      if (fs.existsSync(activeAbs)) {
+        const keys = this._readPluginMcpServerNames(activeAbs);
+        if (keys.length > 0 && !keys.includes(safeName)) {
+          throw new Error(
+            `Security block: managed plugin "${targetDir}" owns [${keys.join(", ")}], not "${safeName}".`
+          );
+        }
+      } else {
+        const manifest = this._readDisabledManifest(wsDisabledRoot, { strict: true });
+        const disRec = manifest.items[`ws:plugin:${targetDir}`];
+        if (disRec) {
+          const storedAbs = resolveSafeManifestStoredPath(wsDisabledRoot, disRec.storedRel, { requireExists: true });
+          const keys = storedAbs ? this._readPluginMcpServerNames(storedAbs) : [];
+          if (keys.length > 0 && !keys.includes(safeName)) {
+            throw new Error(
+              `Security block: disabled plugin "${targetDir}" owns [${keys.join(", ")}], not "${safeName}".`
+            );
+          }
+        }
+      }
     } else {
-      targetDir = toManagedMcpPluginDir(safeName, sourcePluginDir);
+      const matches = this._findManagedMcpMountsForServer(ws, safeName, sourcePluginDir);
+      if (matches.length === 0) {
+        return {
+          ok: true,
+          removed: false,
+          serverName: safeName,
+          pluginDir: toManagedMcpPluginDir(safeName, sourcePluginDir),
+        };
+      }
+      targetDir = matches[0].pluginDir;
     }
     const res = this.unmountPluginFromWorkspace({ workspace: ws, pluginDir: targetDir });
     return { ok: true, removed: res.removed, serverName: safeName, pluginDir: targetDir };
@@ -4147,8 +4586,12 @@ export class SkillDockManager {
     const ws = expandUserPath(workspace);
     const safeName = assertSafeSkillName(serverName);
     const globalMcpPath = path.join(this.geminiRoot, "config", "mcp_config.json");
-    const globalDoc = this._readJsonObject(globalMcpPath, { mcpServers: {} });
-    const disabledDoc = this._readJsonObject(this.disabledGlobalMcpPath, { mcpServers: {} });
+    const globalDoc = this._readJsonForMutation(globalMcpPath, { mcpServers: {} }, "全域 MCP 設定");
+    const disabledDoc = this._readJsonForMutation(
+      this.disabledGlobalMcpPath,
+      { mcpServers: {} },
+      "全域已停用 MCP 暫存檔"
+    );
 
     let sourceKind = "";
     let cfg = null;
@@ -4163,28 +4606,27 @@ export class SkillDockManager {
     }
 
     // 1. Write into MCP library FIRST so config/secrets are safely preserved before removing from global config
-    const libDoc = this._readJsonObject(this.mcpLibraryPath, { mcpServers: {} });
+    const libDoc = this._readJsonForMutation(this.mcpLibraryPath, { mcpServers: {} }, "MCP 總庫");
     if (!libDoc.mcpServers || typeof libDoc.mcpServers !== "object" || Array.isArray(libDoc.mcpServers)) {
       libDoc.mcpServers = {};
     }
     libDoc.mcpServers[safeName] = cfg;
-    this._writeJsonAtomic(this.mcpLibraryPath, libDoc);
+    this._writeJsonAtomic(this.mcpLibraryPath, libDoc, { mode: 0o600, dirMode: 0o700 });
 
     // 2. Remove from global source
     if (sourceKind === "live") {
       delete globalDoc.mcpServers[safeName];
-      this._writeJsonAtomic(globalMcpPath, globalDoc);
+      this._writeJsonAtomic(globalMcpPath, globalDoc, { mode: 0o600 });
     } else {
       delete disabledDoc.mcpServers[safeName];
-      this._writeJsonAtomic(this.disabledGlobalMcpPath, disabledDoc);
+      this._writeJsonAtomic(this.disabledGlobalMcpPath, disabledDoc, { mode: 0o600, dirMode: 0o700 });
     }
 
-    // 3. Optionally mount into current workspace immediately
+    // 3. Optionally mount into current workspace immediately (check actual server ownership, not bare slug)
     let mountedResult = null;
     if (mountInWorkspace) {
-      const pluginDir = toManagedMcpPluginDir(safeName);
-      const destDir = path.join(ws, ".agents", "plugins", pluginDir);
-      if (!fs.existsSync(destDir)) {
+      const existingMounts = this._findManagedMcpMountsForServer(ws, safeName);
+      if (!existingMounts.some((m) => m.active)) {
         mountedResult = this.mountMcpInWorkspace({ workspace: ws, serverName: safeName });
       }
     }

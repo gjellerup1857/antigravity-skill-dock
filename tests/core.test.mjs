@@ -11,6 +11,8 @@ import {
   SkillDockManager,
   assertPathInside,
   assertSafeSkillName,
+  assertSafeWindowsBatchBinary,
+  resolvePluginRelativeMcpConfig,
   sanitizeMetadata,
 } from "../server/core.mjs";
 
@@ -1615,6 +1617,328 @@ test("MCP server full 27-tool end-to-end RPC coverage inside isolated HOME sandb
     await callTool("dock_manage_libraries", { action: "remove", id: libEntry.id });
   } finally {
     child.kill();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("Security Hardening: malicious manifest storedRel blocks external deletion & read leaks (including symlinks)", () => {
+  const { base, libDir, wsDir, dataDir } = makeTempEnv();
+  try {
+    const pluginLibDir = path.join(base, "plugin-lib");
+    const plugSrc = path.join(pluginLibDir, "safe-plug");
+    fs.mkdirSync(plugSrc, { recursive: true });
+    fs.writeFileSync(path.join(plugSrc, "plugin.json"), JSON.stringify({ name: "safe-plug", version: "1.0.0" }));
+
+    // External victim directory & secret file outside workspace
+    const victimDir = path.join(base, "victim-outside");
+    fs.mkdirSync(victimDir, { recursive: true });
+    const victimFile = path.join(victimDir, "secret-note.md");
+    fs.writeFileSync(victimFile, "# TOP_SECRET_OUTSIDE_DATA\nDO_NOT_LEAK_TOKEN_999\n", "utf8");
+
+    const wsDisabledRoot = path.join(wsDir, ".agents", ".skill-dock-disabled");
+    fs.mkdirSync(wsDisabledRoot, { recursive: true });
+    const relEscapeDir = path.relative(wsDisabledRoot, victimDir);
+    const relEscapeFile = path.relative(wsDisabledRoot, victimFile);
+
+    // Also create a symlink inside disabledRoot pointing to external victimDir
+    const symlinkBackup = path.join(wsDisabledRoot, "sym-escape");
+    if (process.platform !== "win32") {
+      fs.symlinkSync(victimDir, symlinkBackup);
+    }
+
+    fs.writeFileSync(
+      path.join(wsDisabledRoot, "manifest.json"),
+      JSON.stringify(
+        {
+          version: 1,
+          items: {
+            "ws:plugin:safe-plug": {
+              id: "ws:plugin:safe-plug",
+              kind: "plugin",
+              dirName: "safe-plug",
+              storedRel: relEscapeDir,
+            },
+            "ws:rule:leak": {
+              id: "ws:rule:leak",
+              kind: "rule",
+              name: "leak.md",
+              storedRel: relEscapeFile,
+            },
+            "ws:agent:leak": {
+              id: "ws:agent:leak",
+              kind: "agent",
+              name: "leak-agent",
+              storedRel: relEscapeFile,
+            },
+          },
+        },
+        null,
+        2
+      )
+    );
+
+    const mgr = new SkillDockManager({ dataDir, initialWorkspace: wsDir, pluginLibraryDir: pluginLibDir });
+    // Read-only scans must silently skip escaping entries and NEVER leak outside file contents
+    const rules = mgr.scanWorkspaceRules(wsDir);
+    const agents = mgr.scanWorkspaceAgents(wsDir);
+    assert.equal(rules.some((r) => String(r.summary || "").includes("TOP_SECRET_OUTSIDE_DATA")), false);
+    assert.equal(agents.some((a) => String(a.shortDescription || "").includes("TOP_SECRET_OUTSIDE_DATA")), false);
+
+    // Mounting plugin must block deleting escaping storedRel and keep victimDir intact
+    assert.throws(() => mgr.mountPluginInWorkspace({ workspace: wsDir, pluginDir: "safe-plug" }), /Security block/);
+    assert.equal(fs.existsSync(victimFile), true, "external victim directory must remain untouched");
+
+    // Symlink storedRel must also be rejected
+    if (process.platform !== "win32") {
+      fs.writeFileSync(
+        path.join(wsDisabledRoot, "manifest.json"),
+        JSON.stringify({
+          version: 1,
+          items: {
+            "ws:plugin:safe-plug": {
+              id: "ws:plugin:safe-plug",
+              kind: "plugin",
+              dirName: "safe-plug",
+              storedRel: "sym-escape",
+            },
+          },
+        })
+      );
+      assert.throws(() => mgr.mountPluginInWorkspace({ workspace: wsDir, pluginDir: "safe-plug" }), /Security block/);
+      assert.equal(fs.existsSync(victimFile), true);
+    }
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("Security Hardening: corrupted JSON configs, library, settings & manifest never overwrite and save 0600 backups", () => {
+  const { base, wsDir, dataDir } = makeTempEnv();
+  try {
+    const geminiRoot = path.join(base, "gemini");
+    const cfgDir = path.join(geminiRoot, "config");
+    fs.mkdirSync(cfgDir, { recursive: true });
+    const globalMcpPath = path.join(cfgDir, "mcp_config.json");
+    const mcpLibraryPath = path.join(base, "mcp-lib", "mcp_library.json");
+    fs.mkdirSync(path.dirname(mcpLibraryPath), { recursive: true });
+
+    // 1. Corrupted settings.json -> preserved on disk + backed up, never clobbered by constructor
+    const settingsPath = path.join(dataDir, "settings.json");
+    const brokenSettings = "{ \"libraries\": [ BROKEN";
+    fs.writeFileSync(settingsPath, brokenSettings, "utf8");
+    const mgr = new SkillDockManager({
+      dataDir,
+      initialWorkspace: wsDir,
+      geminiRoot,
+      mcpLibraryPath,
+    });
+    assert.equal(fs.readFileSync(settingsPath, "utf8"), brokenSettings, "corrupted settings.json must NOT be overwritten");
+
+    // 2. Corrupted global mcp_config.json -> toggle & move must fail and keep original intact
+    const brokenGlobal = "{ \"mcpServers\": { \"keepMe\": ";
+    fs.writeFileSync(globalMcpPath, brokenGlobal, "utf8");
+    assert.throws(
+      () => mgr.toggleItem({ scope: "global", sourceKind: "global-mcp", toggleId: "global:mcp:keepMe", dirName: "keepMe", enable: false }),
+      /JSON 損壞/
+    );
+    assert.equal(fs.readFileSync(globalMcpPath, "utf8"), brokenGlobal);
+
+    // 3. Corrupted mcp_library.json -> addMcpsToLibrary must refuse overwrite & preserve original
+    const brokenLib = "{ \"mcpServers\": broken";
+    fs.writeFileSync(mcpLibraryPath, brokenLib, "utf8");
+    assert.throws(
+      () => mgr.addMcpsToLibrary({ jsonText: JSON.stringify({ mcpServers: { newSrv: { command: "node" } } }) }),
+      /JSON 損壞/
+    );
+    assert.equal(fs.readFileSync(mcpLibraryPath, "utf8"), brokenLib);
+
+    // 4. Corrupted disabled manifest -> read-only scan survives, write blocks overwrite
+    const wsDisabledRoot = path.join(wsDir, ".agents", ".skill-dock-disabled");
+    fs.mkdirSync(wsDisabledRoot, { recursive: true });
+    const brokenManifest = "{ \"version\": 1, \"items\": BROKEN";
+    const manifestPath = path.join(wsDisabledRoot, "manifest.json");
+    fs.writeFileSync(manifestPath, brokenManifest, "utf8");
+    assert.doesNotThrow(() => mgr.scanWorkspaceSkills(wsDir));
+    assert.throws(() => mgr.unmountPluginFromWorkspace({ workspace: wsDir, pluginDir: "demo" }), /JSON 損壞/);
+    assert.equal(fs.readFileSync(manifestPath, "utf8"), brokenManifest);
+
+    // Backups exist with 0600 permissions on POSIX
+    const backupsDir = path.join(dataDir, "backups");
+    const bakFiles = fs.readdirSync(backupsDir).filter((f) => f.endsWith(".bak"));
+    assert.ok(bakFiles.length >= 3);
+    if (process.platform !== "win32") {
+      assert.equal(fs.statSync(backupsDir).mode & 0o777, 0o700);
+      for (const bf of bakFiles) {
+        assert.equal(fs.statSync(path.join(backupsDir, bf)).mode & 0o777, 0o600);
+      }
+    }
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("Security Hardening: resolvePluginRelativeMcpConfig allows cwd '.' and blocks relative & PLUGIN_ROOT traversal", () => {
+  const { base } = makeTempEnv();
+  try {
+    const plugRoot = path.join(base, "my-plugin");
+    fs.mkdirSync(path.join(plugRoot, "bin"), { recursive: true });
+    fs.writeFileSync(path.join(plugRoot, "bin", "srv.js"), "// ok\n");
+
+    // Valid cwd "." and inside relative path must succeed
+    const okCfg = resolvePluginRelativeMcpConfig(
+      { command: "node", cwd: ".", args: ["bin/srv.js", "--root=${PLUGIN_ROOT}"] },
+      plugRoot
+    );
+    assert.equal(okCfg.cwd, path.resolve(plugRoot));
+    assert.equal(okCfg.args[0], path.join(path.resolve(plugRoot), "bin", "srv.js"));
+
+    // Relative escape in command/cwd/args must throw
+    assert.throws(() => resolvePluginRelativeMcpConfig({ command: "../../bin/evil" }, plugRoot), /Security block/);
+    assert.throws(() => resolvePluginRelativeMcpConfig({ cwd: "../.." }, plugRoot), /Security block/);
+    assert.throws(() => resolvePluginRelativeMcpConfig({ args: ["../../etc/passwd"] }, plugRoot), /Security block/);
+
+    // Placeholder expansion escape (${PLUGIN_ROOT}/../../...) must throw
+    assert.throws(
+      () => resolvePluginRelativeMcpConfig({ command: "${PLUGIN_ROOT}/../../bin/evil" }, plugRoot),
+      /Security block/
+    );
+    assert.throws(
+      () => resolvePluginRelativeMcpConfig({ cwd: "${CLAUDE_PLUGIN_ROOT}/../.." }, plugRoot),
+      /Security block/
+    );
+    assert.throws(
+      () => resolvePluginRelativeMcpConfig({ args: ["${AGY_PLUGIN_ROOT}/../../secret.txt"] }, plugRoot),
+      /Security block/
+    );
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("Security Hardening: colliding MCP slugs (a.b vs a_b, a--b vs a-b) coexist safely, verify ownership & unmount disabled safely", () => {
+  const { base, wsDir, dataDir } = makeTempEnv();
+  try {
+    const geminiRoot = path.join(base, "gemini");
+    const mcpLibraryPath = path.join(base, "mcp-lib", "mcp_library.json");
+    const mgr = new SkillDockManager({ dataDir, initialWorkspace: wsDir, geminiRoot, mcpLibraryPath });
+
+    mgr.addMcpsToLibrary({
+      jsonText: JSON.stringify({
+        mcpServers: {
+          "a.b": { command: "node", args: ["-e", "1"] },
+          "a_b": { command: "node", args: ["-e", "2"] },
+          "a--b": { command: "node", args: ["-e", "3"] },
+          "a-b": { command: "node", args: ["-e", "4"] },
+        },
+      }),
+    });
+
+    const m1 = mgr.mountMcpInWorkspace({ workspace: wsDir, serverName: "a.b", sourceType: "library" });
+    const m2 = mgr.mountMcpInWorkspace({ workspace: wsDir, serverName: "a_b", sourceType: "library" });
+    const m3 = mgr.mountMcpInWorkspace({ workspace: wsDir, serverName: "a--b", sourceType: "library" });
+    const m4 = mgr.mountMcpInWorkspace({ workspace: wsDir, serverName: "a-b", sourceType: "library" });
+
+    // All 4 distinct servers coexist in distinct directories
+    assert.equal(new Set([m1.pluginDir, m2.pluginDir, m3.pluginDir, m4.pluginDir]).size, 4);
+
+    // Catalog recognizes all 4 as managed with their exact mounted directories
+    const cat = mgr.scanMcpLibrary(wsDir);
+    const expectedDirByName = {
+      "a.b": m1.pluginDir,
+      "a_b": m2.pluginDir,
+      "a--b": m3.pluginDir,
+      "a-b": m4.pluginDir,
+    };
+    for (const name of ["a.b", "a_b", "a--b", "a-b"]) {
+      const item = cat.find((i) => i.serverName === name);
+      assert.ok(item, `Missing ${name}`);
+      assert.equal(item.isMountedInWorkspace, true);
+      assert.equal(item.isManagedMount, true);
+      assert.equal(item.mountedPluginDir, expectedDirByName[name]);
+    }
+
+    // moveGlobalMcpToLibrary with mountInWorkspace:true must NOT falsely skip when base slug dir is occupied by a colliding name
+    const cfgDir = path.join(geminiRoot, "config");
+    fs.mkdirSync(cfgDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(cfgDir, "mcp_config.json"),
+      JSON.stringify({ mcpServers: { "A.B": { command: "node", args: ["-e", "9"] } } }, null, 2),
+      "utf8"
+    );
+    const movedUpper = mgr.moveGlobalMcpToLibrary({ workspace: wsDir, serverName: "A.B", mountInWorkspace: true });
+    assert.equal(movedUpper.ok, true);
+    assert.equal(movedUpper.mountedInWorkspace, true);
+    assert.notEqual(movedUpper.pluginDir, m1.pluginDir);
+    assert.equal(fs.existsSync(m1.workspacePath), true, "existing a.b mount must remain untouched");
+
+    // Wrong explicit pluginDir ownership must be blocked
+    assert.throws(
+      () => mgr.unmountMcpFromWorkspace({ workspace: wsDir, serverName: "a_b", pluginDir: m1.pluginDir }),
+      /Security block/
+    );
+    assert.equal(fs.existsSync(m1.workspacePath), true, "a.b directory must NOT be deleted by a_b unmount");
+
+    // Disable a_b then unmount a_b while disabled -> removes a_b cleanly and leaves a.b untouched
+    mgr.toggleItem({
+      workspace: wsDir,
+      scope: "workspace",
+      sourceKind: "workspace-plugin",
+      pluginDir: m2.pluginDir,
+      enable: false,
+    });
+    const unm2 = mgr.unmountMcpFromWorkspace({ workspace: wsDir, serverName: "a_b" });
+    assert.equal(unm2.removed, true);
+    assert.equal(unm2.pluginDir, m2.pluginDir);
+    assert.equal(fs.existsSync(m1.workspacePath), true, "a.b must remain mounted");
+
+    // Calling unmount again for already-unmounted a_b must NOT touch a.b
+    const unm2Again = mgr.unmountMcpFromWorkspace({ workspace: wsDir, serverName: "a_b" });
+    assert.equal(unm2Again.removed, false);
+    assert.equal(fs.existsSync(m1.workspacePath), true);
+
+    // Check 0600 permissions on mounted mcp_config.json and mcp_library.json (DT-02)
+    if (process.platform !== "win32") {
+      assert.equal(fs.statSync(path.join(m1.workspacePath, "mcp_config.json")).mode & 0o777, 0o600);
+      assert.equal(fs.statSync(mcpLibraryPath).mode & 0o777, 0o600);
+      assert.equal(fs.statSync(path.dirname(mcpLibraryPath)).mode & 0o777, 0o700);
+    }
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("Security Hardening: Windows batch path validator & Hook 0600/0700 tightening (DT-02 / DT-03)", async () => {
+  // DT-03: Pure unit check for Windows .cmd/.bat metacharacter guard
+  assert.equal(assertSafeWindowsBatchBinary("C:\\Users\\Alice\\.local\\bin\\agy.cmd"), "C:\\Users\\Alice\\.local\\bin\\agy.cmd");
+  for (const bad of [
+    "C:\\Users\\A&B\\agy.cmd",
+    "C:\\bin\\agy.bat|whoami",
+    "C:\\bin\\agy^1.cmd",
+    "C:\\bin\\%TEMP%\\agy.cmd",
+    "C:\\bin\\a\"b.cmd",
+  ]) {
+    assert.throws(() => assertSafeWindowsBatchBinary(bad), /Security block/);
+  }
+
+  if (process.platform === "win32") return;
+  const { base, wsDir } = makeTempEnv();
+  const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  try {
+    const hookDir = path.join(base, "hook-data");
+    fs.mkdirSync(hookDir, { recursive: true, mode: 0o755 });
+    fs.chmodSync(hookDir, 0o755);
+    await new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [path.join(pluginRoot, "server", "track-workspace.mjs")], {
+        env: { ...process.env, PLUGIN_DATA: hookDir },
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      child.on("error", reject);
+      child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`exit ${code}`))));
+      child.stdin.end(JSON.stringify({ workspacePaths: [wsDir], conversationId: "sd-conv" }));
+    });
+    assert.equal(fs.statSync(hookDir).mode & 0o777, 0o700);
+    assert.equal(fs.statSync(path.join(hookDir, "active-workspace.json")).mode & 0o777, 0o600);
+  } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }
 });

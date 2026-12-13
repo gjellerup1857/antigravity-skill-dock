@@ -8,6 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import crypto from "node:crypto";
 
 async function main() {
   let raw = "";
@@ -27,10 +28,16 @@ async function main() {
 
   if (ws && fs.existsSync(ws)) {
     const dataDir = process.env.PLUGIN_DATA || path.join(os.homedir(), ".gemini", "antigravity", "plugin_data", "skill-dock");
+    let tmp = "";
     try {
-      fs.mkdirSync(dataDir, { recursive: true });
+      fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+      if (process.platform !== "win32") {
+        try {
+          fs.chmodSync(dataDir, 0o700);
+        } catch {}
+      }
       const target = path.join(dataDir, "active-workspace.json");
-      const tmp = `${target}.tmp-${process.pid}`;
+      tmp = path.join(dataDir, `.active-workspace.json.tmp-${process.pid}-${crypto.randomBytes(4).toString("hex")}`);
       fs.writeFileSync(
         tmp,
         JSON.stringify(
@@ -43,10 +50,18 @@ async function main() {
           null,
           2
         ) + "\n",
-        "utf8"
+        { encoding: "utf8", mode: 0o600 }
       );
+      if (process.platform !== "win32") {
+        try {
+          fs.chmodSync(tmp, 0o600);
+        } catch {}
+      }
       fs.renameSync(tmp, target);
     } catch {
+      try {
+        if (tmp && fs.existsSync(tmp)) fs.unlinkSync(tmp);
+      } catch {}
       // Never block invocation on tracking error
     }
   }
